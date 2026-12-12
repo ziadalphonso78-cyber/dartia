@@ -1,0 +1,86 @@
+import 'package:material_ui/material_ui.dart';
+import '../models/editor_file.dart';
+
+class FileTabBar extends StatelessWidget {
+  const FileTabBar({
+    super.key,
+    required this.files,
+    required this.activeIndex,
+    required this.onSelect,
+    required this.onClose,
+    required this.onAdd,
+  });
+
+  final List<EditorFile> files;
+  final int activeIndex;
+  final ValueChanged<int> onSelect;
+  final ValueChanged<int> onClose;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      height: 40,
+      color: theme.colorScheme.surfaceContainerHigh,
+      child: Row(
+        children: [
+          Expanded(
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              itemCount: files.length,
+              itemBuilder: (context, i) {
+                final file = files[i];
+                final selected = i == activeIndex;
+                return InkWell(
+                  onTap: () => onSelect(i),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? theme.colorScheme.surface
+                          : Colors.transparent,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: selected
+                              ? theme.colorScheme.primary
+                              : Colors.transparent,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ValueListenableBuilder<bool>(
+                          valueListenable: file.isDirty,
+                          builder: (context, dirty, _) => Text(
+                            dirty ? '${file.name} •' : file.name,
+                            style: TextStyle(
+                              fontWeight:
+                                  selected ? FontWeight.bold : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: () => onClose(i),
+                          child: const Icon(Icons.close, size: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'New file',
+            onPressed: onAdd,
+          ),
+        ],
+      ),
+    );
+  }
+}

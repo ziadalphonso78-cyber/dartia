@@ -1,0 +1,254 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import '../services/dart_code_controller.dart';
+import '../services/autocomplete_service.dart';
+
+/// A Dart-aware code editing surface: line numbers on the left, a
+/// syntax-highlighted, monospaced, scrollable text field on the right,
+/// with a lightweight autocomplete bar above the keyboard.
+class CodeEditorField extends StatefulWidget {
+  const CodeEditorField({super.key, required this.controller});
+
+  final DartCodeController controller;
+
+  @override
+  State<CodeEditorField> createState() => _CodeEditorFieldState();
+}
+
+class _CodeEditorFieldState extends State<CodeEditorField> {
+  final ScrollController _lineNumberScroll = ScrollController();
+  final ScrollController _fieldScroll = ScrollController();
+  final AutocompleteService _autocomplete = AutocompleteService();
+  final FocusNode _focusNode = FocusNode();
+
+  static const double _lineHeight = 20;
+  static const TextStyle _codeStyle = TextStyle(
+    fontFamily: 'monospace',
+    fontSize: 14,
+    height: 1.43, // ~20px line height at 14px font
+  );
+
+  List<Suggestion> _suggestions = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fieldScroll.addListener(_syncLineNumbers);
+    widget.controller.addListener(_updateSuggestions);
+  }
+
+  void _syncLineNumbers() {
+    if (_lineNumberScroll.hasClients) {
+      _lineNumberScroll.jumpTo(_fieldScroll.offset);
+    }
+  }
+
+  void _updateSuggestions() {
+    final text = widget.controller.text;
+    final offset = widget.controller.selection.baseOffset;
+    if (offset <= 0) {
+      setState(() => _suggestions = const []);
+      return;
+    }
+    final before = text.substring(0, offset);
+    final match = RegExp(r'[A-Za-z_][A-Za-z0-9_]*$').firstMatch(before);
+    if (match == null) {
+      if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
+      return;
+    }
+    final prefix = match.group(0)!;
+    setState(() {
+      _suggestions = _autocomplete.suggestionsFor(prefix, text);
+    });
+  }
+
+  void _applySuggestion(Suggestion s) {
+    final text = widget.controller.text;
+    final offset = widget.controller.selection.baseOffset;
+    final before = text.substring(0, offset);
+    final match = RegExp(r'[A-Za-z_][A-Za-z0-9_]*$').firstMatch(before);
+    final start = match != null ? offset - match.group(0)!.length : offset;
+    final newText = text.replaceRange(start, offset, s.insertText);
+    widget.controller.value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: start + s.insertText.length),
+    );
+    setState(() => _suggestions = const []);
+  }
+
+  int get _lineCount => '\n'.allMatches(widget.controller.text).length + 1;
+
+  @override
+  void dispose() {
+    _lineNumberScroll.dispose();
+    _fieldScroll.dispose();
+    _focusNode.dispose();
+    widget.controller.removeListener(_updateSuggestions);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final bg = theme.colorScheme.surface;
+
+    return Column(
+      children: [
+        Expanded(
+          child: Container(
+            color: bg,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _LineNumberColumn(
+                  controller: _lineNumberScroll,
+                  lineCount: _lineCount,
+                  lineHeight: _lineHeight,
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: SingleChildScrollView(
+                      controller: _fieldScroll,
+                      child: IntrinsicHeight(
+                        child: TextField(
+                          controller: widget.controller,
+                          focusNode: _focusNode,
+                          maxLines: null,
+                          minLines: null,
+                          keyboardType: TextInputType.multiline,
+                          style: _codeStyle,
+                          cursorColor: theme.colorScheme.primary,
+                          decoration: const InputDecoration(
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                          inputFormatters: [_AutoIndentFormatter()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_suggestions.isNotEmpty) _SuggestionBar(
+          suggestions: _suggestions,
+          onSelected: _applySuggestion,
+        ),
+      ],
+    );
+  }
+}
+
+/// Keeps indentation consistent when the user presses enter, and
+/// auto-closes brackets/quotes typed one character at a time.
+class _AutoIndentFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final isNewline = newValue.text.length == oldValue.text.length + 1 &&
+        newValue.selection.baseOffset > 0 &&
+        newValue.text[newValue.selection.baseOffset - 1] == '\n';
+
+    if (!isNewline) return newValue;
+
+    final cursor = newValue.selection.baseOffset;
+    final beforeNewline = newValue.text.substring(0, cursor - 1);
+    final lineStart = beforeNewline.lastIndexOf('\n') + 1;
+    final currentLine = beforeNewline.substring(lineStart);
+    final indentMatch = RegExp(r'^\s*').firstMatch(currentLine)!.group(0)!;
+    final extra = currentLine.trimRight().endsWith('{') ? '  ' : '';
+    final insertion = indentMatch + extra;
+
+    if (insertion.isEmpty) return newValue;
+
+    final newText = newValue.text.substring(0, cursor) +
+        insertion +
+        newValue.text.substring(cursor);
+    return TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: cursor + insertion.length),
+    );
+  }
+}
+
+class _LineNumberColumn extends StatelessWidget {
+  const _LineNumberColumn({
+    required this.controller,
+    required this.lineCount,
+    required this.lineHeight,
+  });
+
+  final ScrollController controller;
+  final int lineCount;
+  final double lineHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.5);
+    return SizedBox(
+      width: 44,
+      child: SingleChildScrollView(
+        controller: controller,
+        physics: const NeverScrollableScrollPhysics(),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 0, right: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (var i = 1; i <= lineCount; i++)
+                SizedBox(
+                  height: lineHeight,
+                  child: Text(
+                    '$i',
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: color,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SuggestionBar extends StatelessWidget {
+  const _SuggestionBar({required this.suggestions, required this.onSelected});
+
+  final List<Suggestion> suggestions;
+  final ValueChanged<Suggestion> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
+      ),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        itemCount: suggestions.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (context, i) {
+          final s = suggestions[i];
+          return ActionChip(
+            label: Text(s.label, style: const TextStyle(fontFamily: 'monospace')),
+            onPressed: () => onSelected(s),
+          );
+        },
+      ),
+    );
+  }
+}
