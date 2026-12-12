@@ -47,6 +47,30 @@ jobs:
       - name: Dependencies
         run: flutter pub get
 
+      # file_picker 8.3.7 ships android/build.gradle with a hardcoded
+      # `compileSdk 34`, and Flutter 3.50's flutter_plugin_android_lifecycle
+      # publishes AAR metadata that requires consumers to compile against 36.
+      # Left alone, Gradle fails in :file_picker:checkReleaseAarMetadata. The
+      # plugin is pinned by pubspec.lock, so patch its module in the pub cache
+      # before the Android build starts. Only the compileSdk line changes;
+      # the app's targetSdk and minSdk are untouched.
+      - name: Align plugin compileSdk with the app
+        run: |
+          set -euo pipefail
+          plugin_gradle=""
+          for root in "${PUB_CACHE:-}" "$HOME/.pub-cache" "${RUNNER_TOOL_CACHE:-}"; do
+            [ -n "$root" ] || continue
+            found=$(find "$root" -path '*file_picker-8.3.7/android/build.gradle' -print -quit 2>/dev/null || true)
+            if [ -n "$found" ]; then plugin_gradle="$found"; break; fi
+          done
+          if [ -z "$plugin_gradle" ]; then
+            echo "file_picker 8.3.7 android/build.gradle not found in the pub cache" >&2
+            exit 1
+          fi
+          echo "patching $plugin_gradle"
+          sed -i -E 's/compileSdk[[:space:]]+[0-9]+/compileSdk 36/' "$plugin_gradle"
+          grep -n 'compileSdk' "$plugin_gradle"
+
       - name: Analyze and test
         run: |
           flutter analyze
