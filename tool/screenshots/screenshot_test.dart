@@ -1494,8 +1494,31 @@ void main() {
     final errorText =
         'code.dart:${mergedLine + 1}:10: Error: Undefined name '
         "'undefinedName'.\n";
+    var sentCode = '';
+    var calls = 0;
     final runner = DartRunner(
       sender: (code, stdin) async {
+        sentCode = code;
+        calls += 1;
+        if (calls > 1) {
+          // The second run is the fixed file: it compiles and prints.
+          return RunHttpResponse(
+            statusCode: 200,
+            body: jsonEncode(<String, Object?>{
+              'output': 'Hello, Ziad\n',
+              'error': '',
+              'status': 'success',
+              'exit_code': 0,
+              'signal': null,
+              'truncated': false,
+              'time': '0.31',
+              'memory': '118000',
+              'total': '0.4',
+              'time_limit': 5,
+              'memory_limit': 512,
+            }),
+          );
+        }
         return RunHttpResponse(
           statusCode: 200,
           body: jsonEncode(<String, Object?>{
@@ -1569,6 +1592,33 @@ void main() {
     expect(saved, contains('Hello, Ziad'));
     expect(saved, isNot(contains('undefinedName')));
     await capture(tester, '33-project-file-edited-and-saved.png');
+
+    // The run must use the tab's text, not the copy that was on disk when the
+    // tab opened: the file is rewritten on disk here with something else, and
+    // the run still has to send what the tab holds.
+    File(p.join(documents.path, 'projects', 'notes', 'module.dart'))
+        .writeAsStringSync("String greet() => 'from disk';\n");
+    await tester.tap(find.text('main.dart').first);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Run'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    expect(sentCode, contains('Hello, Ziad'));
+    expect(sentCode, isNot(contains('from disk')));
+    await capture(tester, '34-run-from-the-edited-tab.png');
+    // Tap the tab of the entry file, then run: does the merge read the edited
+    // dependency tab or the copy on disk?
+    await tester.tap(find.text('main.dart').first);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Run'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    // ignore: avoid_print
+    print('SENT2>>>$sentCode<<<');
 
     // The run reads the edited tab, not the copy that was on disk when the tab
     // was opened.
