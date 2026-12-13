@@ -26,6 +26,22 @@ class _FakeFileService extends FileService {
   final Map<String, String> stored;
   final List<({String path, String content})> saves = [];
 
+  /// Names the app-owned folder already holds, for the "name is taken" path.
+  final Set<String> takenNames = {};
+  final List<({String path, String newName})> renames = [];
+
+  @override
+  Future<bool> nameTaken(String name) async => takenNames.contains(name);
+
+  @override
+  Future<String> rename({required String path, required String newName}) async {
+    renames.add((path: path, newName: newName));
+    final target = p.join(p.dirname(path), newName);
+    final content = stored.remove(path);
+    if (content != null) stored[target] = content;
+    return target;
+  }
+
   @override
   Future<String> readFile(String path) async {
     final content = stored[path];
@@ -402,6 +418,135 @@ void main() {
       findsNothing,
       reason: 'the buffer was written, so the tab is clean',
     );
+  });
+
+  Finder dialogField() => find.descendant(
+    of: find.byType(AlertDialog),
+    matching: find.byType(TextField),
+  );
+
+  testWidgets('a new file takes the name the user types', (tester) async {
+    final service = _FakeFileService();
+    await pumpEditor(tester, service);
+    final before = tester
+        .widget<FileTabBar>(find.byType(FileTabBar))
+        .files
+        .length;
+
+    await tapMenu(tester, 'New…');
+    expect(find.text('New file'), findsOneWidget);
+    await tester.enterText(dialogField(), 'hello.dart');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    expect(bar.files.length, before + 1);
+    expect(activeName(tester), 'hello.dart');
+  });
+
+  testWidgets('a new file refuses a name that is already open', (tester) async {
+    final service = _FakeFileService();
+    await pumpEditor(tester, service);
+    final before = tester
+        .widget<FileTabBar>(find.byType(FileTabBar))
+        .files
+        .length;
+
+    await tapMenu(tester, 'New…');
+    await tester.enterText(dialogField(), 'main.dart');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('"main.dart" is already open.'), findsOneWidget);
+    expect(
+      tester.widget<FileTabBar>(find.byType(FileTabBar)).files.length,
+      before,
+      reason: 'a duplicate name must not open a second tab',
+    );
+  });
+
+  testWidgets('a new file refuses a name already on disk', (tester) async {
+    final service = _FakeFileService();
+    service.takenNames.add('notes.dart');
+    await pumpEditor(tester, service);
+    final before = tester
+        .widget<FileTabBar>(find.byType(FileTabBar))
+        .files
+        .length;
+
+    await tapMenu(tester, 'New…');
+    await tester.enterText(dialogField(), 'notes.dart');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('"notes.dart" already exists. Open it instead.'),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<FileTabBar>(find.byType(FileTabBar)).files.length,
+      before,
+    );
+  });
+
+  testWidgets('rename moves the file on disk and keeps the tab and its text', (
+    tester,
+  ) async {
+    final service = _FakeFileService(
+      openResult: OpenedFile(
+        name: 'notes.dart',
+        path: '/app/documents/dartia/notes.dart',
+        content: 'void main() {}\n',
+      ),
+    );
+    service.stored['/app/documents/dartia/notes.dart'] = 'void main() {}\n';
+    await pumpEditor(tester, service);
+    await tapMenu(tester, 'Open (SAF)');
+    await tester.enterText(find.byType(TextField), 'void main() { print(2); }');
+    await tester.pump();
+
+    await tapMenu(tester, 'Rename…');
+    await tester.enterText(dialogField(), 'ideas.dart');
+    await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+    await tester.pumpAndSettle();
+
+    expect(service.renames.single.newName, 'ideas.dart');
+    expect(service.renames.single.path, '/app/documents/dartia/notes.dart');
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    final file = bar.files[bar.activeIndex];
+    expect(file.name, 'ideas.dart');
+    expect(file.path, '/app/documents/dartia/ideas.dart');
+    expect(
+      file.controller.text,
+      'void main() { print(2); }',
+      reason: 'renaming must not touch what the user typed',
+    );
+    expect(
+      file.isDirty.value,
+      isTrue,
+      reason: 'the unsaved edit is still unsaved after a rename',
+    );
+  });
+
+  testWidgets('rename refuses a name another tab already has', (tester) async {
+    final service = _FakeFileService(
+      openResult: OpenedFile(
+        name: 'notes.dart',
+        path: '/app/documents/dartia/notes.dart',
+        content: 'void main() {}\n',
+      ),
+    );
+    await pumpEditor(tester, service);
+    await tapMenu(tester, 'Open (SAF)');
+
+    await tapMenu(tester, 'Rename…');
+    await tester.enterText(dialogField(), 'main.dart');
+    await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('"main.dart" is already open.'), findsOneWidget);
+    expect(activeName(tester), 'notes.dart');
+    expect(service.renames, isEmpty);
   });
 
   testWidgets('Reload reads the file back from disk', (tester) async {
