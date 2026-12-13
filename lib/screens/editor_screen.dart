@@ -52,6 +52,7 @@ class EditorScreen extends StatefulWidget {
     this.settingsStore,
     this.safService,
     this.storageAccess,
+    this.relayRunner,
   });
 
   /// Overridable so tests can supply a service that does no file IO. The app
@@ -78,6 +79,10 @@ class EditorScreen extends StatefulWidget {
   /// Overridable so tests can decide how a project's files are reached without
   /// a device's storage underneath.
   final StorageAccess? storageAccess;
+
+  /// Overridable so tests can run a project through a relay without one. The
+  /// app builds one from the address in the settings.
+  final RelayRunner? relayRunner;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -1238,7 +1243,7 @@ class _EditorScreenState extends State<EditorScreen>
         runner: _dartRunner,
         relayRunner: relayUrl.isEmpty
             ? null
-            : RelayRunner(baseUrl: relayUrl),
+            : (widget.relayRunner ?? RelayRunner(baseUrl: relayUrl)),
         relayProject: relayProject,
         onResult: (result) => _recordRunErrors(name, result),
       ),
