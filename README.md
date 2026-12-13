@@ -37,6 +37,49 @@ land somewhere that later disappears.
 The consequence: the original file in Downloads is not modified. Files live
 inside the app until an export path exists (see "Not in this build" below).
 
+## 0.2.0: remembering work, sharing it, and running it
+
+- **A files screen.** Everything the app has written lives in
+  `<app documents>/dartia/`, and the Files button lists it: name, size and the
+  time it was last saved. Tapping one opens that exact file. Before this the
+  only way in was the device picker, which imported a second copy.
+- **Tabs come back.** The editor records which files were open and where the
+  caret was in each (`.session.json`, written through a temporary file), and
+  reopens them on the next launch. A tab whose file was deleted is dropped
+  instead of coming back empty.
+- **No more duplicate copies.** Picking a file that was picked before opens the
+  app's copy, the one holding your edits. The import index (`.imports.json`)
+  records the content each name was imported with, so a genuinely different
+  file that happens to share a name still gets its own copy.
+- **Share.** The share button writes any unsaved edit first and then hands the
+  file to the system share sheet, which is how work leaves the app.
+- **The keyboard behaves.** The code field turns off autocorrect, suggestions,
+  smart quotes and smart dashes. They were rewriting identifiers and turning
+  `"` into `“`, which breaks Dart strings.
+- **Run.** See below.
+
+## Run
+
+Run sends the open file to [onlinecompiler.io](https://onlinecompiler.io)'s
+guest endpoint, which compiles and executes it and returns what happened:
+
+- **The code leaves the phone.** Nothing on a phone can run Dart: there is no
+  SDK in the app and a store build cannot ship one. What runs is the buffer on
+  screen, sent over HTTPS, and the answer is printed back.
+- **No key, no account.** The guest endpoint needs neither, and the app holds no
+  credential. The allowance is **20 runs per hour per address**; when it is used
+  up the service answers 429 and the sheet says so in words instead of hanging.
+- **Dart 3.13.** Records, sealed classes and pattern matching all work there.
+  (Judge0's free instance, the other option, is still on Dart 2.19 and fails to
+  compile any Dart 3 syntax.)
+- **Limits:** 5 seconds per run (exit code 124 means it was killed), 64 KB of
+  output (the sheet says when the output was cut), 512 MB.
+- **What comes back:** stdout, stderr, the exit code, the run time and the
+  memory. 0 is a clean run, 254 a compile error, 255 an uncaught exception.
+
+`dart run tool/run_probe.dart` runs one program through the same code the app
+uses, over the real network, and prints the result.
+
 ## What this build fixed
 
 1. **It compiles.** The tokenizer's raw-string literal was rebuilt out of
@@ -71,11 +114,17 @@ lib/
     dart_syntax_highlighter.dart  # tokenizer + color theme
     dart_code_controller.dart     # TextEditingController with highlighting
     autocomplete_service.dart     # static snippets + in-file identifier matches
-    file_service.dart             # import into app storage, save
+    file_service.dart             # import into app storage, list, save, delete
+    session_store.dart            # the open tabs and carets across restarts
+    export_service.dart           # share a file with another app
+    dart_runner.dart              # send the buffer to the run service
   widgets/
     code_editor_field.dart        # line numbers + highlighted TextField + suggestion bar
     file_tab_bar.dart             # tab strip
-  screens/editor_screen.dart      # ties it all together
+    run_sheet.dart                # what the run printed
+  screens/
+    editor_screen.dart            # tabs, saving, sharing, running
+    files_screen.dart             # the files the app owns
 test/
   editor_file_test.dart           # dirty flag
   file_service_test.dart          # open/save round trip on a real temp directory
@@ -175,9 +224,10 @@ no iOS download for Dartia.
 
 ## Not in this build
 
-- **No export path.** With Save As removed, there is no way to get an edited
-  file back out to Downloads or another app. A correct export needs the
-  Storage Access Framework (`ACTION_CREATE_DOCUMENT`) on Android and a document
-  export on iOS, which `file_picker`'s `saveFile` does not provide reliably.
+- **No save-to-Downloads.** Share hands the file to another app (Files, Drive,
+  a chat), but the editor does not write into Downloads itself: that needs the
+  Storage Access Framework (`ACTION_CREATE_DOCUMENT`) on Android, which
+  `file_picker`'s `saveFile` does not provide reliably.
+- **No undo button, no search, no go-to-line** (unchanged from 0.1.0).
 - **iOS is not set up.** Only `android/` exists; an iOS build needs `flutter
   create --platforms=ios .` plus its own `AppIcon` set.
