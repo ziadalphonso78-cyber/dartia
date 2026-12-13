@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../lint/lint_engine.dart';
 import '../lint/lint_finding.dart';
 import '../services/dart_runner.dart';
+import '../services/relay_runner.dart';
 import '../services/project_bundler.dart';
 import 'run_outcome_view.dart';
 
@@ -21,6 +22,8 @@ class RunSheet extends StatefulWidget {
     this.bundle,
     this.moduleReport,
     this.onResult,
+    this.relayRunner,
+    this.relayProject,
   });
 
   final String fileName;
@@ -41,6 +44,12 @@ class RunSheet extends StatefulWidget {
   /// Called with what the service said, so the editor can show the compiler's
   /// errors on the lines that produced them.
   final ValueChanged<RunResult>? onResult;
+
+  /// Runs a whole project on a machine of its own, packages and all, when the
+  /// app is set up for it. [relayProject] is what it sends.
+  final RelayRunner? relayRunner;
+
+  final RelayProject? relayProject;
 
   @override
   State<RunSheet> createState() => _RunSheetState();
@@ -74,12 +83,30 @@ class _RunSheetState extends State<RunSheet> {
     }
   }
 
+  bool get _onRelay =>
+      widget.relayRunner != null && widget.relayProject != null;
+
   Future<void> _run() async {
     if (_blocked) return;
     final bundle = _bundle;
     setState(() {
       _running = true;
     });
+    if (_onRelay) {
+      // A runner that was asleep is woken by the request itself, and the
+      // project's packages are resolved on that machine, so the wait is longer
+      // and the sheet says why.
+      final outcome = await widget.relayRunner!.run(widget.relayProject!);
+      if (outcome is RunFinished) {
+        widget.onResult?.call(outcome.result);
+      }
+      if (!mounted) return;
+      setState(() {
+        _outcome = outcome;
+        _running = false;
+      });
+      return;
+    }
     var outcome = await widget.runner.run(bundle?.code ?? widget.code);
     if (bundle != null && outcome is RunFinished) {
       // The service compiles one file and calls it code.dart, so every line
@@ -154,7 +181,10 @@ class _RunSheetState extends State<RunSheet> {
                     Expanded(
                       child: _running
                           ? Text(
-                              'Sending the file to the run service…',
+                              _onRelay
+                                  ? 'Starting a runner for the whole project… '
+                                        'the first run can take a minute.'
+                                  : 'Sending the file to the run service…',
                               style: theme.textTheme.bodySmall,
                             )
                           : _blocked

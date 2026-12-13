@@ -21,6 +21,8 @@ import '../services/file_service.dart';
 import '../services/project_bundler.dart';
 import '../services/project_reader.dart';
 import '../services/project_source.dart';
+import '../services/relay_project.dart';
+import '../services/relay_runner.dart';
 import '../services/storage_access.dart';
 import '../services/saf_service.dart';
 import '../services/session_store.dart';
@@ -1209,6 +1211,21 @@ class _EditorScreenState extends State<EditorScreen>
     if (!mounted) return;
     final bundle = bundleProject(resolved.project);
     final moduleReport = lintProject(_lintProjectOf(resolved.project));
+    // A relay runs the project as files, packages and all; the shared service
+    // compiles one merged file. The module checks stop either one.
+    final relayUrl = _settings.relayUrl.trim();
+    final RelayProject? relayProject;
+    if (relayUrl.isEmpty) {
+      relayProject = null;
+    } else {
+      final built = relayProjectOf(resolved.project, entryPath: name);
+      final problem = relayProjectProblem(built);
+      if (problem.isNotEmpty) {
+        _showMessage(problem);
+        return;
+      }
+      relayProject = built;
+    }
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1219,6 +1236,10 @@ class _EditorScreenState extends State<EditorScreen>
         bundle: bundle,
         moduleReport: moduleReport,
         runner: _dartRunner,
+        relayRunner: relayUrl.isEmpty
+            ? null
+            : RelayRunner(baseUrl: relayUrl),
+        relayProject: relayProject,
         onResult: (result) => _recordRunErrors(name, result),
       ),
     );

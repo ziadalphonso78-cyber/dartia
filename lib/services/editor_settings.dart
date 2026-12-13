@@ -11,21 +11,28 @@ class EditorSettings {
     this.styleName = 'Dark',
     this.wordWrap = false,
     this.miniToolbar = false,
+    this.relayUrl = '',
   });
 
   final String styleName;
   final bool wordWrap;
   final bool miniToolbar;
 
+  /// The address of the relay that runs whole projects with their packages, or
+  /// '' to run through the shared service the way it always did.
+  final String relayUrl;
+
   EditorSettings copyWith({
     String? styleName,
     bool? wordWrap,
     bool? miniToolbar,
+    String? relayUrl,
   }) {
     return EditorSettings(
       styleName: styleName ?? this.styleName,
       wordWrap: wordWrap ?? this.wordWrap,
       miniToolbar: miniToolbar ?? this.miniToolbar,
+      relayUrl: relayUrl ?? this.relayUrl,
     );
   }
 
@@ -33,6 +40,7 @@ class EditorSettings {
     'styleName': styleName,
     'wordWrap': wordWrap,
     'miniToolbar': miniToolbar,
+    'relayUrl': relayUrl,
   };
 
   static EditorSettings fromJson(Object? json) {
@@ -44,6 +52,7 @@ class EditorSettings {
           : 'Dark',
       wordWrap: json['wordWrap'] == true,
       miniToolbar: json['miniToolbar'] == true,
+      relayUrl: json['relayUrl'] is String ? json['relayUrl'] as String : '',
     );
   }
 }
