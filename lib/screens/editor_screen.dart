@@ -11,6 +11,7 @@ import '../services/dart_syntax_highlighter.dart';
 import '../services/editor_settings.dart';
 import '../services/export_service.dart';
 import '../services/file_service.dart';
+import '../services/saf_service.dart';
 import '../services/session_store.dart';
 import '../widgets/code_editor_field.dart';
 import '../widgets/editor_toolbar.dart';
@@ -34,6 +35,7 @@ class EditorScreen extends StatefulWidget {
     this.exportService = const ExportService(),
     this.dartRunner,
     this.settingsStore,
+    this.safService,
   });
 
   /// Overridable so tests can supply a service that does no file IO. The app
@@ -53,6 +55,10 @@ class EditorScreen extends StatefulWidget {
   /// Overridable so tests do not touch app storage for the editor settings.
   final SettingsStore? settingsStore;
 
+  /// Overridable so tests can open and save documents without the system
+  /// picker.
+  final SafService? safService;
+
   @override
   State<EditorScreen> createState() => _EditorScreenState();
 }
@@ -64,6 +70,7 @@ class _EditorScreenState extends State<EditorScreen>
   late final DartRunner _dartRunner = widget.dartRunner ?? DartRunner();
   late final SettingsStore _settingsStore =
       widget.settingsStore ?? SettingsStore();
+  late final SafService _safService = widget.safService ?? SafService();
   EditorSettings _settings = const EditorSettings();
 
   final List<EditorFile> _files = [
@@ -74,6 +81,10 @@ class _EditorScreenState extends State<EditorScreen>
   /// button used to stack two dialogs and then discard a second file that was
   /// never chosen, so the second tap is ignored while the first is pending.
   final Set<EditorFile> _closing = <EditorFile>{};
+
+  /// Names of outside documents whose text came back as an app-owned tab
+  /// because the document itself was gone or out of reach.
+  final List<String> _recoveredExternal = <String>[];
 
   /// True when any open file has unsaved edits; drives the back-button guard.
   final ValueNotifier<bool> _anyDirty = ValueNotifier<bool>(false);
@@ -171,7 +182,15 @@ class _EditorScreenState extends State<EditorScreen>
     final restored = <EditorFile>[];
     for (final tab in session.tabs) {
       try {
-        final opened = await _fileService.openStored(tab.path);
+        final uri = tab.uri;
+        if (uri != null) {
+          final file = await _restoreExternalTab(tab, uri);
+          if (file != null) restored.add(file);
+          continue;
+        }
+        final path = tab.path;
+        if (path == null) continue;
+        final opened = await _fileService.openStored(path);
         final file = EditorFile(
           name: opened.name,
           content: opened.content,
@@ -250,6 +269,47 @@ class _EditorScreenState extends State<EditorScreen>
     });
   }
 
+  /// Brings back a tab that edits a document outside the app.
+  ///
+  /// Three things can have happened to it: it is still reachable (with or
+  /// without unsaved edits kept in a draft), the app lost its permission, or
+  /// the file is gone. The first opens the document, the other two keep the
+  /// draft as an app-owned tab, because the text is the user's work even when
+  /// the file it came from is not reachable any more.
+  Future<EditorFile?> _restoreExternalTab(SessionTab tab, String uri) async {
+    final name = tab.name ?? 'document.dart';
+    final draft = await _fileService.readDraft(uri);
+    String? content;
+    var reachable = false;
+    if (await _safService.hasPermission(uri)) {
+      try {
+        content = await _safService.read(uri);
+        reachable = true;
+      } on SafUnavailable {
+        reachable = false;
+      }
+    }
+    if (reachable && content != null) {
+      final file = EditorFile(name: name, content: draft ?? content, uri: uri);
+      file.markSaved(content);
+      file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
+      final offset = tab.cursor > file.content.length
+          ? file.content.length
+          : tab.cursor;
+      if (offset > 0) {
+        file.controller.selection = TextSelection.collapsed(offset: offset);
+      }
+      return file;
+    }
+    if (draft == null) return null;
+    // Not reachable: the work becomes an app-owned file so it cannot vanish.
+    final file = EditorFile(name: name, content: draft);
+    file.markSaved('');
+    file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
+    _recoveredExternal.add(name);
+    return file;
+  }
+
   /// Records the open tabs and the caret position of each.
   ///
   /// A tab that has never been saved has no path to restore from; the autosave
@@ -262,10 +322,18 @@ class _EditorScreenState extends State<EditorScreen>
     var activeIndex = 0;
     for (final file in _files) {
       final path = file.path;
-      if (path == null) continue;
+      final uri = file.uri;
+      if (path == null && uri == null) continue;
       if (identical(file, _active)) activeIndex = tabs.length;
       final offset = file.controller.selection.baseOffset;
-      tabs.add(SessionTab(path: path, cursor: offset < 0 ? 0 : offset));
+      tabs.add(
+        SessionTab(
+          path: uri == null ? path : null,
+          uri: uri,
+          name: uri == null ? null : file.name,
+          cursor: offset < 0 ? 0 : offset,
+        ),
+      );
     }
 
     try {
@@ -337,6 +405,13 @@ class _EditorScreenState extends State<EditorScreen>
   /// keeps its text, its history and its place in the session.
   Future<void> _renameActiveFile() async {
     final file = _active;
+    if (file.isExternal) {
+      _showMessage(
+        '${file.name} lives in its own folder. Rename it there, then open it '
+        'again.',
+      );
+      return;
+    }
     final name = await showDialog<String>(
       context: context,
       builder: (context) => _FileNameDialog(
@@ -429,6 +504,14 @@ class _EditorScreenState extends State<EditorScreen>
         }
       });
       _disposeAfterFrame(removed);
+      for (final file in removed) {
+        final uri = file.uri;
+        if (uri == null) continue;
+        // Closing the tab is the end of the app's interest in the document:
+        // its draft goes, and so does the permission it was holding.
+        unawaited(_fileService.deleteDraft(uri));
+        unawaited(_safService.releasePermission(uri));
+      }
       _syncDirty();
       if (_searchOpen) _runSearch();
       unawaited(_saveSession());
@@ -532,8 +615,189 @@ class _EditorScreenState extends State<EditorScreen>
     }
   }
 
+  /// Opens a document where the user keeps it, and edits it there.
+  ///
+  /// Nothing is copied: the tab holds the document's URI, and Save writes over
+  /// that document. If the app already has a tab on it, that tab comes forward
+  /// instead of a second one being opened on the same file.
+  Future<void> _openDocumentOutsideApp() async {
+    final SafDocument? document;
+    try {
+      document = await _safService.open();
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(_safMessage(error));
+      return;
+    }
+    if (document == null || !mounted) return;
+
+    final open = _tabForUri(document.uri);
+    if (open != null) {
+      setState(() => _activeIndex = _files.indexOf(open));
+      _showMessage('${open.name} is already open.');
+      return;
+    }
+
+    // Edits kept from a run that ended without saving win over the file on
+    // disk: that text is the user's work, and the document never got it.
+    final draft = await _fileService.readDraft(document.uri);
+    if (!mounted) return;
+    _addExternalTab(
+      document: document,
+      content: draft ?? document.content,
+      restoredDraft: draft != null && draft != document.content,
+    );
+  }
+
+  /// Creates a new document in a folder the user picks, and edits it there.
+  Future<void> _newDocumentOutsideApp() async {
+    final SafDocument? document;
+    try {
+      document = await _safService.create(
+        suggestedName: 'untitled$_untitledCount.dart',
+      );
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(_safMessage(error));
+      return;
+    }
+    if (document == null || !mounted) return;
+    final open = _tabForUri(document.uri);
+    if (open != null) {
+      setState(() => _activeIndex = _files.indexOf(open));
+      return;
+    }
+    _addExternalTab(document: document, content: '');
+    _showMessage('Created ${document.name} where you chose');
+  }
+
+  EditorFile? _tabForUri(String uri) {
+    for (final file in _files) {
+      if (file.uri == uri) return file;
+    }
+    return null;
+  }
+
+  void _addExternalTab({
+    required SafDocument document,
+    required String content,
+    bool restoredDraft = false,
+  }) {
+    final file = EditorFile(
+      name: document.name,
+      content: content,
+      uri: document.uri,
+    );
+    // The document's own text is the baseline: if a draft was restored the tab
+    // is dirty, which is what it is.
+    file.markSaved(restoredDraft ? document.content : content);
+    file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
+    _attach(file);
+    setState(() {
+      _files.add(file);
+      _activeIndex = _files.length - 1;
+    });
+    _syncDirty();
+    if (restoredDraft) {
+      _showMessage('Restored the unsaved changes to ${document.name}');
+    }
+    unawaited(_saveSession());
+  }
+
+  /// Writes an outside document in place, after asking.
+  ///
+  /// The ask is the point: this writes over a file the app does not own, in a
+  /// folder the user chose, and there is no copy to fall back on.
+  Future<void> _saveToDocument(EditorFile file) async {
+    final uri = file.uri;
+    if (uri == null) return;
+    final confirmed = await _confirmExternalSave(file.name);
+    if (confirmed != true || !mounted) return;
+    final content = file.content;
+    try {
+      await _safService.write(uri, content);
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(_safMessage(error));
+      return;
+    }
+    await _fileService.deleteDraft(uri);
+    if (!mounted || !_files.contains(file)) return;
+    setState(() => file.markSaved(content));
+    _showMessage('Saved ${file.name} in its own folder');
+    unawaited(_saveSession());
+  }
+
+  Future<bool?> _confirmExternalSave(String name) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Write over the original?'),
+        content: Text(
+          '$name is a file you keep outside the app. Saving writes over it in '
+          'its own folder.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Turns a failed document operation into something the user can act on.
+  String _safMessage(SafUnavailable error) {
+    switch (error.reason) {
+      case SafReason.denied:
+        return 'The app no longer has permission for that file. Open it again '
+            'to give it access.';
+      case SafReason.gone:
+        return 'That file is not there any more: it was deleted or moved.';
+      case SafReason.failed:
+        return error.message;
+    }
+  }
+
+  /// Reads an outside document back over the buffer.
+  Future<void> _reloadExternal(EditorFile file) async {
+    final uri = file.uri;
+    if (uri == null) return;
+    if (file.isDirty.value) {
+      final discard = await _confirmDiscard(file.name);
+      if (discard != true || !mounted) return;
+    }
+    final String content;
+    try {
+      content = await _safService.read(uri);
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(_safMessage(error));
+      return;
+    }
+    await _fileService.deleteDraft(uri);
+    if (!mounted || !_files.contains(file)) return;
+    setState(() {
+      file.controller.value = TextEditingValue(
+        text: content,
+        selection: const TextSelection.collapsed(offset: 0),
+      );
+      file.markSaved(content);
+    });
+    _showMessage('Reloaded ${file.name}');
+  }
+
   Future<void> _saveActiveFile() async {
     final file = _active;
+    if (file.isExternal) {
+      await _saveToDocument(file);
+      return;
+    }
     final content = file.content;
     final String path;
     try {
@@ -561,6 +825,10 @@ class _EditorScreenState extends State<EditorScreen>
   /// new file. The old file stays as it was.
   Future<void> _saveActiveFileAs() async {
     final file = _active;
+    if (file.isExternal) {
+      await _saveDocumentAsCopy(file);
+      return;
+    }
     final name = await _askForFileName(file.name);
     if (name == null || !mounted) return;
     final content = file.content;
@@ -584,6 +852,44 @@ class _EditorScreenState extends State<EditorScreen>
     unawaited(_saveSession());
   }
 
+  /// Saves an outside document as a new document, in a folder the user picks.
+  ///
+  /// The tab moves to the new document: that is what "save as" means, and
+  /// leaving the tab pointing at the old file would write the next save over
+  /// the file the user just saved away from.
+  Future<void> _saveDocumentAsCopy(EditorFile file) async {
+    final content = file.content;
+    final SafDocument? created;
+    try {
+      created = await _safService.create(suggestedName: file.name);
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(_safMessage(error));
+      return;
+    }
+    if (created == null || !mounted) return;
+    try {
+      await _safService.write(created.uri, content);
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(_safMessage(error));
+      return;
+    }
+    final previousUri = file.uri;
+    if (previousUri != null) {
+      await _fileService.deleteDraft(previousUri);
+      unawaited(_safService.releasePermission(previousUri));
+    }
+    if (!mounted || !_files.contains(file)) return;
+    setState(() {
+      file.uri = created!.uri;
+      file.name = created.name;
+      file.markSaved(content);
+    });
+    _showMessage('Saved as ${created.name} where you chose');
+    unawaited(_saveSession());
+  }
+
   Future<String?> _askForFileName(String current) async {
     return showDialog<String>(
       context: context,
@@ -594,6 +900,10 @@ class _EditorScreenState extends State<EditorScreen>
   /// Reads the file back from disk, throwing away edits in the buffer.
   Future<void> _reloadActiveFile() async {
     final file = _active;
+    if (file.isExternal) {
+      await _reloadExternal(file);
+      return;
+    }
     final path = file.path;
     if (path == null) {
       _showMessage('${file.name} has never been saved.');
@@ -629,6 +939,10 @@ class _EditorScreenState extends State<EditorScreen>
   /// on screen.
   Future<void> _exportActiveFile() async {
     final file = _active;
+    if (file.isExternal) {
+      await _exportExternalFile(file);
+      return;
+    }
     final content = file.content;
     var path = file.path;
 
@@ -875,6 +1189,28 @@ class _EditorScreenState extends State<EditorScreen>
     _selectMatch(_matchIndex);
   }
 
+  /// Shares a document the app does not own by handing another app a copy of
+  /// what is on screen, so sharing never writes over the user's file.
+  Future<void> _exportExternalFile(EditorFile file) async {
+    final String path;
+    try {
+      path = await _fileService.writeShareCopy(
+        name: file.name,
+        content: file.content,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Could not share ${file.name}: $error');
+      return;
+    }
+    try {
+      await widget.exportService.shareFile(path: path, name: file.name);
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Could not share ${file.name}: $error');
+    }
+  }
+
   /// Writes every dirty file to the copy the app owns. Called when the app is
   /// going to the background, where it can be killed at any moment.
   Future<void> _autosaveDirtyFiles() async {
@@ -884,6 +1220,18 @@ class _EditorScreenState extends State<EditorScreen>
       for (final file in List<EditorFile>.of(_files)) {
         if (!file.isDirty.value) continue;
         final content = file.content;
+        final uri = file.uri;
+        if (uri != null) {
+          // The document itself is the user's: saving it is their decision, so
+          // the background copy goes to a draft instead. The tab stays dirty,
+          // which is honest, and the text survives a kill.
+          try {
+            await _fileService.writeDraft(uri, content);
+          } catch (error) {
+            debugPrint('Draft failed for ${file.name}: $error');
+          }
+          continue;
+        }
         try {
           final path = await _fileService.save(
             content: content,
@@ -931,11 +1279,15 @@ class _EditorScreenState extends State<EditorScreen>
     switch (value) {
       case 'new':
         unawaited(_newFileNamed());
+      case 'new-saf':
+        unawaited(_newDocumentOutsideApp());
       case 'rename':
         unawaited(_renameActiveFile());
       case 'open':
         unawaited(_showFiles());
       case 'open-saf':
+        unawaited(_openDocumentOutsideApp());
+      case 'import':
         unawaited(_openFile());
       case 'save':
         unawaited(_saveActiveFile());
@@ -1032,8 +1384,22 @@ class _EditorScreenState extends State<EditorScreen>
               onSelected: _onMenuSelected,
               itemBuilder: (context) => [
                 _menuItem('new', Icons.note_add_outlined, 'New…'),
+                _menuItem(
+                  'new-saf',
+                  Icons.create_new_folder_outlined,
+                  'New in a folder…',
+                ),
                 _menuItem('open', Icons.folder_outlined, 'Open'),
-                _menuItem('open-saf', Icons.folder_open, 'Open (SAF)'),
+                _menuItem(
+                  'open-saf',
+                  Icons.folder_open,
+                  'Open a file anywhere…',
+                ),
+                _menuItem(
+                  'import',
+                  Icons.file_download_outlined,
+                  'Import a copy…',
+                ),
                 _menuItem('save', Icons.save_outlined, 'Save'),
                 _menuItem('save-as', Icons.save_as_outlined, 'Save As…'),
                 _menuItem('rename', Icons.drive_file_rename_outline, 'Rename…'),

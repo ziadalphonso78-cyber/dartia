@@ -163,6 +163,60 @@ class FileService {
     return OpenedFile(name: name, path: targetPath, content: content);
   }
 
+  /// Where the unsaved edits to a document outside the app are kept.
+  ///
+  /// A document the user opened from their own folder cannot be written on
+  /// every pause: saving is their decision, and the file is not the app's. But
+  /// leaving the edits only in memory would lose them when Android kills the
+  /// process. So the buffer is copied here, next to the app's own files, and
+  /// the tab comes back with its unsaved text while the document itself is
+  /// untouched.
+  static const String draftsDirectoryName = '.drafts';
+
+  Future<File> _draftFile(String uri) async {
+    final dir = Directory(
+      p.join((await _editorDirectory()).path, draftsDirectoryName),
+    );
+    await dir.create(recursive: true);
+    return File(p.join(dir.path, '${_contentHash(uri)}.draft'));
+  }
+
+  Future<void> writeDraft(String uri, String content) async {
+    final file = await _draftFile(uri);
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(content, flush: true);
+    await temp.rename(file.path);
+  }
+
+  Future<String?> readDraft(String uri) async {
+    final file = await _draftFile(uri);
+    if (!await file.exists()) return null;
+    try {
+      return await file.readAsString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> deleteDraft(String uri) async {
+    final file = await _draftFile(uri);
+    if (await file.exists()) await file.delete();
+  }
+
+  /// Writes [content] to a throwaway copy under the editor directory's
+  /// `.share` folder, for handing a document the app does not own to another
+  /// app. The dot-folder keeps it off the files screen.
+  Future<String> writeShareCopy({
+    required String name,
+    required String content,
+  }) async {
+    final dir = Directory(p.join((await _editorDirectory()).path, '.share'));
+    await dir.create(recursive: true);
+    final target = File(p.join(dir.path, name));
+    await target.writeAsString(content, flush: true);
+    return target.path;
+  }
+
   /// Whether a file the app owns already uses this name.
   Future<bool> nameTaken(String name) async {
     final dir = await _editorDirectory();

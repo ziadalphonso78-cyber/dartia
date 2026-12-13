@@ -5,6 +5,7 @@ import 'package:dart_code_editor/services/dart_runner.dart';
 import 'package:dart_code_editor/services/editor_settings.dart';
 import 'package:dart_code_editor/services/export_service.dart';
 import 'package:dart_code_editor/services/file_service.dart';
+import 'package:dart_code_editor/services/saf_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
 import 'package:dart_code_editor/services/dart_code_controller.dart';
 import 'package:dart_code_editor/widgets/code_editor_field.dart';
@@ -25,6 +26,33 @@ class _FakeFileService extends FileService {
   /// path -> content, standing in for the files the app owns.
   final Map<String, String> stored;
   final List<({String path, String content})> saves = [];
+
+  /// Drafts of documents outside the app: uri -> text.
+  final Map<String, String> drafts = {};
+
+  @override
+  Future<void> writeDraft(String uri, String content) async {
+    drafts[uri] = content;
+  }
+
+  @override
+  Future<String?> readDraft(String uri) async => drafts[uri];
+
+  @override
+  Future<void> deleteDraft(String uri) async {
+    drafts.remove(uri);
+  }
+
+  @override
+  Future<String> writeShareCopy({
+    required String name,
+    required String content,
+  }) async {
+    sharedCopies.add((name: name, content: content));
+    return '/app/documents/dartia/.share/$name';
+  }
+
+  final List<({String name, String content})> sharedCopies = [];
 
   /// Names the app-owned folder already holds, for the "name is taken" path.
   final Set<String> takenNames = {};
@@ -84,6 +112,63 @@ class _FakeFileService extends FileService {
     final target = path ?? '/app/documents/dartia/$suggestedName';
     saves.add((path: target, content: content));
     return target;
+  }
+}
+
+/// Stands in for the Storage Access Framework: no picker, no content resolver.
+class _FakeSafService extends SafService {
+  _FakeSafService({Map<String, String>? documents, this.granted = true})
+    : documents = documents ?? <String, String>{};
+
+  /// uri -> text, standing in for the documents on the device.
+  final Map<String, String> documents;
+
+  /// False stands for a grant the user took away.
+  bool granted;
+
+  SafDocument? nextOpen;
+  SafDocument? nextCreate;
+  int openCount = 0;
+  int createCount = 0;
+  final List<({String uri, String content})> writes = [];
+  final List<String> released = [];
+
+  @override
+  Future<SafDocument?> open() async {
+    openCount++;
+    return nextOpen;
+  }
+
+  @override
+  Future<SafDocument?> create({required String suggestedName}) async {
+    createCount++;
+    return nextCreate;
+  }
+
+  @override
+  Future<String> read(String uri) async {
+    final content = documents[uri];
+    if (content == null) {
+      throw const SafUnavailable(SafReason.gone, 'the document is gone');
+    }
+    return content;
+  }
+
+  @override
+  Future<void> write(String uri, String content) async {
+    if (!granted) {
+      throw const SafUnavailable(SafReason.denied, 'no permission');
+    }
+    documents[uri] = content;
+    writes.add((uri: uri, content: content));
+  }
+
+  @override
+  Future<bool> hasPermission(String uri) async => granted;
+
+  @override
+  Future<void> releasePermission(String uri) async {
+    released.add(uri);
   }
 }
 
@@ -154,6 +239,7 @@ Future<void> pumpEditor(
   ExportService? exportService,
   DartRunner? dartRunner,
   SettingsStore? settingsStore,
+  SafService? safService,
 }) async {
   // A phone-sized window: the editor, the toolbar, the symbol row and a
   // fifteen-item menu do not fit in the default 800x600 test surface.
@@ -168,6 +254,7 @@ Future<void> pumpEditor(
         exportService: exportService ?? const ExportService(),
         dartRunner: dartRunner,
         settingsStore: settingsStore ?? _FakeSettingsStore(),
+        safService: safService,
       ),
     ),
   );
@@ -370,15 +457,13 @@ void main() {
     tester,
   ) async {
     final service = _FakeFileService(
-      openResult: OpenedFile(
-        name: 'notes.dart',
-        path: '/app/documents/dartia/notes.dart',
-        content: 'void main() {}\n',
-      ),
+      stored: {'/app/documents/dartia/notes.dart': 'void main() {}\n'},
     );
     await pumpEditor(tester, service);
 
-    await tapMenu(tester, 'Open (SAF)');
+    await tapMenu(tester, 'Open');
+    await tester.tap(find.text('notes.dart'));
+    await tester.pumpAndSettle();
     expect(activeName(tester), 'notes.dart');
 
     await tester.enterText(find.byType(TextField), 'void main() { print(1); }');
@@ -493,15 +578,12 @@ void main() {
     tester,
   ) async {
     final service = _FakeFileService(
-      openResult: OpenedFile(
-        name: 'notes.dart',
-        path: '/app/documents/dartia/notes.dart',
-        content: 'void main() {}\n',
-      ),
+      stored: {'/app/documents/dartia/notes.dart': 'void main() {}\n'},
     );
-    service.stored['/app/documents/dartia/notes.dart'] = 'void main() {}\n';
     await pumpEditor(tester, service);
-    await tapMenu(tester, 'Open (SAF)');
+    await tapMenu(tester, 'Open');
+    await tester.tap(find.text('notes.dart'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'void main() { print(2); }');
     await tester.pump();
 
@@ -530,23 +612,292 @@ void main() {
 
   testWidgets('rename refuses a name another tab already has', (tester) async {
     final service = _FakeFileService(
+      stored: {
+        '/app/documents/dartia/notes.dart': 'void main() {}\n',
+        '/app/documents/dartia/ideas.dart': 'void main() { print(1); }\n',
+      },
+    );
+    // Seeded through the session rather than the files screen: that screen
+    // shows a snackbar per open, and a queued snackbar would hide the one this
+    // test is about.
+    final store = _FakeSessionStore(
+      session: const Session(
+        tabs: [
+          SessionTab(path: '/app/documents/dartia/ideas.dart', cursor: 0),
+          SessionTab(path: '/app/documents/dartia/notes.dart', cursor: 0),
+        ],
+        activeIndex: 1,
+      ),
+    );
+    await pumpEditor(tester, service, sessionStore: store);
+    expect(activeName(tester), 'notes.dart');
+
+    await tapMenu(tester, 'Rename…');
+    await tester.enterText(dialogField(), 'ideas.dart');
+    await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('"ideas.dart" is already open.'), findsOneWidget);
+    expect(activeName(tester), 'notes.dart');
+    expect(service.renames, isEmpty);
+  });
+
+  // ---- 0.4.0: files where the user keeps them ----
+
+  testWidgets('a document opened anywhere is edited in place, not copied', (
+    tester,
+  ) async {
+    final service = _FakeFileService();
+    final saf =
+        _FakeSafService(documents: {'content://docs/notes': 'void main() {}\n'})
+          ..nextOpen = const SafDocument(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            content: 'void main() {}\n',
+          );
+    await pumpEditor(tester, service, safService: saf);
+
+    await tapMenu(tester, 'Open a file anywhere…');
+    await tester.pumpAndSettle();
+
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    final file = bar.files[bar.activeIndex];
+    expect(file.name, 'notes.dart');
+    expect(file.uri, 'content://docs/notes');
+    expect(file.path, isNull, reason: 'no copy inside the app');
+    expect(service.saves, isEmpty, reason: 'opening must not write a copy');
+    expect(file.isDirty.value, isFalse);
+  });
+
+  testWidgets('saving a document asks first, then writes over it', (
+    tester,
+  ) async {
+    final service = _FakeFileService();
+    final saf =
+        _FakeSafService(documents: {'content://docs/notes': 'void main() {}\n'})
+          ..nextOpen = const SafDocument(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            content: 'void main() {}\n',
+          );
+    await pumpEditor(tester, service, safService: saf);
+    await tapMenu(tester, 'Open a file anywhere…');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'void main() { print(7); }');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Write over the original?'), findsOneWidget);
+    expect(
+      saf.writes,
+      isEmpty,
+      reason: 'nothing is written before the question is answered',
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(saf.writes, hasLength(1));
+    expect(saf.writes.single.uri, 'content://docs/notes');
+    expect(saf.writes.single.content, 'void main() { print(7); }');
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    expect(bar.files[bar.activeIndex].isDirty.value, isFalse);
+    expect(service.drafts, isEmpty, reason: 'the draft is dropped once saved');
+  });
+
+  testWidgets('cancelling that question writes nothing', (tester) async {
+    final service = _FakeFileService();
+    final saf =
+        _FakeSafService(documents: {'content://docs/notes': 'void main() {}\n'})
+          ..nextOpen = const SafDocument(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            content: 'void main() {}\n',
+          );
+    await pumpEditor(tester, service, safService: saf);
+    await tapMenu(tester, 'Open a file anywhere…');
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'void main() { print(8); }');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(saf.writes, isEmpty);
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    expect(
+      bar.files[bar.activeIndex].isDirty.value,
+      isTrue,
+      reason: 'the edit is still unsaved, so the tab still says so',
+    );
+  });
+
+  testWidgets('the session remembers the document, not a copy', (tester) async {
+    final service = _FakeFileService();
+    final store = _FakeSessionStore();
+    final saf =
+        _FakeSafService(documents: {'content://docs/notes': 'void main() {}\n'})
+          ..nextOpen = const SafDocument(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            content: 'void main() {}\n',
+          );
+    await pumpEditor(tester, service, sessionStore: store, safService: saf);
+    await tapMenu(tester, 'Open a file anywhere…');
+    await tester.pumpAndSettle();
+
+    final saved = store.saved;
+    expect(saved, isNotNull);
+    final tab = saved!.tabs.firstWhere((t) => t.uri != null);
+    expect(tab.uri, 'content://docs/notes');
+    expect(tab.name, 'notes.dart');
+    expect(tab.path, isNull);
+  });
+
+  testWidgets('a document comes back from its URI after a restart', (
+    tester,
+  ) async {
+    final service = _FakeFileService();
+    final store = _FakeSessionStore(
+      session: const Session(
+        tabs: [
+          SessionTab(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            cursor: 4,
+          ),
+        ],
+        activeIndex: 0,
+      ),
+    );
+    final saf = _FakeSafService(
+      documents: {'content://docs/notes': 'void main() { print(1); }\n'},
+    );
+    await pumpEditor(tester, service, sessionStore: store, safService: saf);
+
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    final file = bar.files[bar.activeIndex];
+    expect(file.name, 'notes.dart');
+    expect(file.uri, 'content://docs/notes');
+    expect(file.content, 'void main() { print(1); }\n');
+    expect(file.isDirty.value, isFalse);
+  });
+
+  testWidgets('unsaved text comes back with the document after a restart', (
+    tester,
+  ) async {
+    final service = _FakeFileService()
+      ..drafts['content://docs/notes'] = 'void main() { print(9); }';
+    final store = _FakeSessionStore(
+      session: const Session(
+        tabs: [
+          SessionTab(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            cursor: 0,
+          ),
+        ],
+        activeIndex: 0,
+      ),
+    );
+    final saf = _FakeSafService(
+      documents: {'content://docs/notes': 'void main() {}\n'},
+    );
+    await pumpEditor(tester, service, sessionStore: store, safService: saf);
+
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    final file = bar.files[bar.activeIndex];
+    expect(file.content, 'void main() { print(9); }');
+    expect(
+      file.isDirty.value,
+      isTrue,
+      reason: 'the text on screen is not what the document holds',
+    );
+    expect(file.uri, 'content://docs/notes');
+  });
+
+  testWidgets('a document whose permission was revoked keeps its text', (
+    tester,
+  ) async {
+    final service = _FakeFileService()
+      ..drafts['content://docs/notes'] = 'void main() { print(5); }';
+    final store = _FakeSessionStore(
+      session: const Session(
+        tabs: [
+          SessionTab(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            cursor: 0,
+          ),
+        ],
+        activeIndex: 0,
+      ),
+    );
+    final saf = _FakeSafService(granted: false);
+    await pumpEditor(tester, service, sessionStore: store, safService: saf);
+
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    final file = bar.files[bar.activeIndex];
+    expect(file.content, 'void main() { print(5); }');
+    expect(
+      file.uri,
+      isNull,
+      reason:
+          'the text becomes an app-owned file when the document is out of '
+          'reach',
+    );
+    expect(file.isDirty.value, isTrue);
+  });
+
+  testWidgets('the same document does not open twice', (tester) async {
+    final service = _FakeFileService();
+    final saf =
+        _FakeSafService(documents: {'content://docs/notes': 'void main() {}\n'})
+          ..nextOpen = const SafDocument(
+            uri: 'content://docs/notes',
+            name: 'notes.dart',
+            content: 'void main() {}\n',
+          );
+    await pumpEditor(tester, service, safService: saf);
+    await tapMenu(tester, 'Open a file anywhere…');
+    await tester.pumpAndSettle();
+    final before = tester
+        .widget<FileTabBar>(find.byType(FileTabBar))
+        .files
+        .length;
+
+    await tapMenu(tester, 'Open a file anywhere…');
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<FileTabBar>(find.byType(FileTabBar)).files.length,
+      before,
+    );
+    expect(saf.openCount, 2);
+  });
+
+  testWidgets('Import a copy still brings a file into the app', (tester) async {
+    final service = _FakeFileService(
       openResult: OpenedFile(
-        name: 'notes.dart',
-        path: '/app/documents/dartia/notes.dart',
+        name: 'picked.dart',
+        path: '/app/documents/dartia/picked.dart',
         content: 'void main() {}\n',
       ),
     );
     await pumpEditor(tester, service);
-    await tapMenu(tester, 'Open (SAF)');
 
-    await tapMenu(tester, 'Rename…');
-    await tester.enterText(dialogField(), 'main.dart');
-    await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+    await tapMenu(tester, 'Import a copy…');
     await tester.pumpAndSettle();
 
-    expect(find.text('"main.dart" is already open.'), findsOneWidget);
-    expect(activeName(tester), 'notes.dart');
-    expect(service.renames, isEmpty);
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    final file = bar.files[bar.activeIndex];
+    expect(file.name, 'picked.dart');
+    expect(file.path, '/app/documents/dartia/picked.dart');
+    expect(file.uri, isNull);
   });
 
   testWidgets('Reload reads the file back from disk', (tester) async {

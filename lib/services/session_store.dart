@@ -4,25 +4,40 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// One tab as it was left: the file the app owns, and where the caret was.
+/// One tab as it was left: the file it edits, and where the caret was.
+///
+/// A tab is either one of the app's own files ([path]) or a document the user
+/// keeps outside the app ([uri], with the [name] to show on the tab). The URI
+/// is what makes the document still reachable after a restart: it is the
+/// persisted grant, not a copy.
 class SessionTab {
-  const SessionTab({required this.path, required this.cursor});
+  const SessionTab({this.path, this.uri, this.name, required this.cursor});
 
-  final String path;
+  final String? path;
+  final String? uri;
+  final String? name;
   final int cursor;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'path': path,
+    if (path != null) 'path': path,
+    if (uri != null) 'uri': uri,
+    if (name != null) 'name': name,
     'cursor': cursor,
   };
 
   static SessionTab? fromJson(Object? json) {
     if (json is! Map) return null;
     final path = json['path'];
-    if (path is! String || path.isEmpty) return null;
+    final uri = json['uri'];
+    final hasPath = path is String && path.isNotEmpty;
+    final hasUri = uri is String && uri.isNotEmpty;
+    if (!hasPath && !hasUri) return null;
+    final name = json['name'];
     final cursor = json['cursor'];
     return SessionTab(
-      path: path,
+      path: hasPath ? path : null,
+      uri: hasUri ? uri : null,
+      name: name is String && name.isNotEmpty ? name : null,
       cursor: cursor is int && cursor >= 0 ? cursor : 0,
     );
   }

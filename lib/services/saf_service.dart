@@ -1,0 +1,165 @@
+import 'package:flutter/services.dart';
+
+/// A document that lives outside the app, addressed by its `content://` URI.
+class SafDocument {
+  const SafDocument({
+    required this.uri,
+    required this.name,
+    required this.content,
+  });
+
+  final String uri;
+  final String name;
+  final String content;
+}
+
+/// Why a document could not be read or written.
+enum SafReason {
+  /// The app may no longer touch this document: the grant was revoked, or the
+  /// provider stopped honouring it.
+  denied,
+
+  /// The document is not there any more: deleted, moved, or the card holding
+  /// it is gone.
+  gone,
+
+  /// Anything else the provider reported.
+  failed,
+}
+
+/// A document the app can no longer reach, with a reason the UI can act on.
+class SafUnavailable implements Exception {
+  const SafUnavailable(this.reason, this.message);
+
+  final SafReason reason;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Edits a file where the user keeps it, through the Storage Access Framework.
+///
+/// The picking and the reading happen in the Android side of the app
+/// (`MainActivity`), because Dart cannot open a `content://` URI itself. What
+/// this class adds is the shape the editor works with, and one exception type
+/// that says whether the document is gone or simply out of reach.
+class SafService {
+  SafService({this.channel = const MethodChannel('dartia/saf')});
+
+  final MethodChannel channel;
+
+  /// Opens the system picker on any document and returns it, or null when the
+  /// user backs out.
+  Future<SafDocument?> open() => _pick('openDocument');
+
+  /// Asks the system where to create a new document, and returns it empty.
+  Future<SafDocument?> create({required String suggestedName}) =>
+      _pick('createDocument', <String, Object?>{'name': suggestedName});
+
+  /// Reads the document again, e.g. after the app came back to the front.
+  Future<String> read(String uri) async {
+    try {
+      return await channel.invokeMethod<String>(
+            'readDocument',
+            <String, Object?>{'uri': uri},
+          ) ??
+          '';
+    } on PlatformException catch (error) {
+      throw SafUnavailable(_reason(error.code), _message(error));
+    } on MissingPluginException {
+      throw const SafUnavailable(
+        SafReason.failed,
+        'This build cannot open documents.',
+      );
+    }
+  }
+
+  /// Writes [content] over the document, in place.
+  Future<void> write(String uri, String content) async {
+    try {
+      await channel.invokeMethod<void>('writeDocument', <String, Object?>{
+        'uri': uri,
+        'content': content,
+      });
+    } on PlatformException catch (error) {
+      throw SafUnavailable(_reason(error.code), _message(error));
+    } on MissingPluginException {
+      throw const SafUnavailable(
+        SafReason.failed,
+        'This build cannot save documents.',
+      );
+    }
+  }
+
+  /// Whether the persisted grant on [uri] is still in place.
+  Future<bool> hasPermission(String uri) async {
+    try {
+      return await channel.invokeMethod<bool>(
+            'hasPermission',
+            <String, Object?>{'uri': uri},
+          ) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Gives the grant back, when the user closes a document for good.
+  Future<void> releasePermission(String uri) async {
+    try {
+      await channel.invokeMethod<void>('releasePermission', <String, Object?>{
+        'uri': uri,
+      });
+    } on PlatformException {
+      // Nothing to release, or nothing that can be released.
+    } on MissingPluginException {
+      // Same.
+    }
+  }
+
+  Future<SafDocument?> _pick(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    try {
+      final raw = await channel.invokeMethod<Map<Object?, Object?>>(
+        method,
+        arguments,
+      );
+      if (raw == null) return null;
+      final uri = raw['uri'];
+      if (uri is! String || uri.isEmpty) return null;
+      final name = raw['name'];
+      final content = raw['content'];
+      return SafDocument(
+        uri: uri,
+        name: name is String && name.isNotEmpty ? name : 'document.dart',
+        content: content is String ? content : '',
+      );
+    } on PlatformException catch (error) {
+      throw SafUnavailable(_reason(error.code), _message(error));
+    } on MissingPluginException {
+      throw const SafUnavailable(
+        SafReason.failed,
+        'This build cannot open documents.',
+      );
+    }
+  }
+
+  static SafReason _reason(String? code) {
+    switch (code) {
+      case 'denied':
+        return SafReason.denied;
+      case 'gone':
+        return SafReason.gone;
+      default:
+        return SafReason.failed;
+    }
+  }
+
+  static String _message(PlatformException error) =>
+      error.message ?? 'The document could not be reached.';
+}

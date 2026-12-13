@@ -7,7 +7,7 @@ import '../services/dart_code_controller.dart';
 /// Holds its own [DartCodeController] so cursor position, selection and
 /// undo history are preserved when the user switches between tabs.
 class EditorFile {
-  EditorFile({required this.name, String content = '', this.path})
+  EditorFile({required this.name, String content = '', this.path, this.uri})
     : _savedText = content,
       controller = DartCodeController(text: content) {
     controller.addListener(_onChanged);
@@ -16,8 +16,17 @@ class EditorFile {
   /// Display name shown in the tab bar, e.g. "main.dart".
   String name;
 
-  /// Absolute path on disk, or null if this file has never been saved.
+  /// Absolute path on disk, or null if this file has never been saved or is
+  /// not a file the app owns.
   String? path;
+
+  /// The `content://` URI of a document the user keeps outside the app, or
+  /// null for the app's own files. When it is set, the document itself is the
+  /// file: saving writes to it, and there is no copy in the app.
+  String? uri;
+
+  /// Whether this tab edits a document outside the app.
+  bool get isExternal => uri != null;
 
   /// Text editing controller with Dart syntax highlighting attached.
   final DartCodeController controller;
