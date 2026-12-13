@@ -1,17 +1,48 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dart_code_editor/screens/editor_screen.dart';
+import 'package:dart_code_editor/services/dart_runner.dart';
+import 'package:dart_code_editor/services/export_service.dart';
 import 'package:dart_code_editor/services/file_service.dart';
+import 'package:dart_code_editor/services/session_store.dart';
 import 'package:dart_code_editor/widgets/file_tab_bar.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 /// Stands in for [FileService] so these tests exercise the screen without
 /// touching the file system or the platform file picker.
 class _FakeFileService extends FileService {
-  _FakeFileService({this.openResult});
+  _FakeFileService({this.openResult, Map<String, String>? stored})
+      : stored = stored ?? <String, String>{};
 
   OpenedFile? openResult;
+
+  /// path -> content, standing in for the files the app owns.
+  final Map<String, String> stored;
   final List<({String path, String content})> saves = [];
+
+  @override
+  Future<OpenedFile> openStored(String path) async {
+    final content = stored[path];
+    if (content == null) throw StateError('no such file: $path');
+    return OpenedFile(
+      name: p.basename(path),
+      path: path,
+      content: content,
+      reused: true,
+    );
+  }
+
+  @override
+  Future<List<StoredFile>> listFiles() async => <StoredFile>[
+        for (final entry in stored.entries)
+          StoredFile(
+            name: p.basename(entry.key),
+            path: entry.key,
+            modified: DateTime(2026, 12, 13, 12),
+            size: entry.value.length,
+          ),
+      ];
 
   @override
   Future<OpenedFile?> pickAndOpen() async => openResult;
@@ -28,11 +59,65 @@ class _FakeFileService extends FileService {
   }
 }
 
-Future<void> pumpEditor(WidgetTester tester, FileService service) async {
+class _FakeSessionStore extends SessionStore {
+  _FakeSessionStore({this.session});
+
+  Session? session;
+  Session? saved;
+  int saveCount = 0;
+
+  @override
+  Future<Session?> load() async => session;
+
+  @override
+  Future<void> save(Session session) async {
+    saved = session;
+    saveCount++;
+  }
+
+  @override
+  Future<void> clear() async {
+    session = null;
+  }
+}
+
+class _FakeExportService extends ExportService {
+  final List<({String path, String? name})> shared = [];
+
+  @override
+  Future<void> shareFile({required String path, String? name}) async {
+    shared.add((path: path, name: name));
+  }
+}
+
+Future<void> pumpEditor(
+  WidgetTester tester,
+  FileService service, {
+  SessionStore? sessionStore,
+  ExportService? exportService,
+  DartRunner? dartRunner,
+}) async {
   await tester.pumpWidget(MaterialApp(
-    home: EditorScreen(fileService: service),
+    home: EditorScreen(
+      fileService: service,
+      sessionStore: sessionStore,
+      exportService: exportService ?? const ExportService(),
+      dartRunner: dartRunner,
+    ),
   ));
   await tester.pumpAndSettle();
+}
+
+/// A runner that answers with [body] and [statusCode] instead of a network
+/// round trip.
+DartRunner cannedRunner({
+  required int statusCode,
+  required String body,
+}) {
+  return DartRunner(
+    sender: (code, stdin) async =>
+        RunHttpResponse(statusCode: statusCode, body: body),
+  );
 }
 
 String activeName(WidgetTester tester) {
@@ -208,5 +293,174 @@ void main() {
 
     expect(find.byTooltip('Save as'), findsNothing);
     expect(find.byIcon(Icons.save_as), findsNothing);
+  });
+
+  testWidgets('restores the open tabs and the caret from the last session',
+      (tester) async {
+    final service = _FakeFileService(stored: {
+      '/app/documents/dartia/notes.dart': 'void main() {}\n// kept',
+    });
+    final store = _FakeSessionStore(
+      session: const Session(
+        tabs: [
+          SessionTab(path: '/app/documents/dartia/notes.dart', cursor: 14),
+        ],
+        activeIndex: 0,
+      ),
+    );
+
+    await pumpEditor(tester, service, sessionStore: store);
+
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    expect(bar.files, hasLength(1),
+        reason: 'the welcome tab is replaced by the restored session');
+    expect(bar.files.single.name, 'notes.dart');
+    expect(bar.files.single.path, '/app/documents/dartia/notes.dart');
+    expect(bar.files.single.controller.text, 'void main() {}\n// kept');
+    expect(bar.files.single.controller.selection.baseOffset, 14,
+        reason: 'the caret goes back where it was left');
+  });
+
+  testWidgets('a session whose file is gone falls back to the welcome tab',
+      (tester) async {
+    final service = _FakeFileService();
+    final store = _FakeSessionStore(
+      session: const Session(
+        tabs: [SessionTab(path: '/app/documents/dartia/deleted.dart', cursor: 3)],
+        activeIndex: 0,
+      ),
+    );
+
+    await pumpEditor(tester, service, sessionStore: store);
+
+    final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
+    expect(bar.files.single.name, 'main.dart');
+  });
+
+  testWidgets('the session is written after an edit settles', (tester) async {
+    final service = _FakeFileService();
+    final store = _FakeSessionStore();
+    await pumpEditor(tester, service, sessionStore: store);
+
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+
+    expect(store.saved, isNotNull);
+    expect(store.saved!.tabs.single.path, endsWith('/dartia/main.dart'));
+  });
+
+  testWidgets('the keyboard is set up for code, not for prose',
+      (tester) async {
+    await pumpEditor(tester, _FakeFileService());
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.autocorrect, isFalse);
+    expect(field.enableSuggestions, isFalse);
+    expect(field.smartQuotesType, SmartQuotesType.disabled,
+        reason: 'a smart quote breaks every Dart string it lands in');
+    expect(field.smartDashesType, SmartDashesType.disabled);
+    expect(field.textCapitalization, TextCapitalization.none);
+  });
+
+  testWidgets('Share writes the edit first and hands the file on',
+      (tester) async {
+    final service = _FakeFileService();
+    final exporter = _FakeExportService();
+    await pumpEditor(tester, service, exportService: exporter);
+
+    await tester.enterText(find.byType(TextField), 'void main() { print(2); }');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Share'));
+    await tester.pumpAndSettle();
+
+    expect(service.saves, hasLength(1),
+        reason: 'what is shared is what is on screen, not the last saved text');
+    expect(service.saves.single.content, 'void main() { print(2); }');
+    expect(exporter.shared, hasLength(1));
+    expect(exporter.shared.single.path, endsWith('/dartia/main.dart'));
+    expect(exporter.shared.single.name, 'main.dart');
+  });
+
+  testWidgets('the files screen opens a stored file as a tab', (tester) async {
+    final service = _FakeFileService(stored: {
+      '/app/documents/dartia/old_work.dart': 'void main() {}\n',
+    });
+    await pumpEditor(tester, service);
+
+    await tester.tap(find.byTooltip('Files'));
+    await tester.pumpAndSettle();
+    expect(find.text('old_work.dart'), findsOneWidget);
+
+    await tester.tap(find.text('old_work.dart'));
+    await tester.pumpAndSettle();
+
+    expect(activeName(tester), 'old_work.dart');
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('Run shows what the program printed', (tester) async {
+    final runner = cannedRunner(
+      statusCode: 200,
+      body: '{"output":"hello from dartia\\n","error":"","status":"success",'
+          '"exit_code":0,"truncated":false,"time":"0.35","memory":"220000"}',
+    );
+    await pumpEditor(tester, _FakeFileService(), dartRunner: runner);
+
+    await tester.tap(find.byTooltip('Run'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('hello from dartia\n'), findsOneWidget);
+    expect(find.textContaining('exit 0'), findsOneWidget);
+    expect(find.text('Finished'), findsOneWidget);
+  });
+
+  testWidgets('Run shows a compile error and its exit code', (tester) async {
+    final runner = cannedRunner(
+      statusCode: 200,
+      body: '{"output":"","error":"code.dart:1:5: Error: expected ;",'
+          '"status":"error","exit_code":254,"truncated":false,'
+          '"time":"0.4","memory":"220000"}',
+    );
+    await pumpEditor(tester, _FakeFileService(), dartRunner: runner);
+
+    await tester.tap(find.byTooltip('Run'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Compile error'), findsNWidgets(2),
+        reason: 'the status chip and the section heading both say it');
+    expect(find.text('code.dart:1:5: Error: expected ;'), findsOneWidget);
+    expect(find.textContaining('exit 254'), findsOneWidget);
+  });
+
+  testWidgets('Run says the hourly limit is used up instead of hanging',
+      (tester) async {
+    final runner = cannedRunner(statusCode: 429, body: '');
+    await pumpEditor(tester, _FakeFileService(), dartRunner: runner);
+
+    await tester.tap(find.byTooltip('Run'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('٢٠ تشغيل في الساعة'), findsOneWidget);
+    expect(find.textContaining('20 per hour'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('Run sends the buffer, not the last saved text', (tester) async {
+    String? sent;
+    final runner = DartRunner(sender: (code, stdin) async {
+      sent = code;
+      return const RunHttpResponse(
+        statusCode: 200,
+        body: '{"status":"success","exit_code":0}',
+      );
+    });
+    await pumpEditor(tester, _FakeFileService(), dartRunner: runner);
+
+    await tester.enterText(find.byType(TextField), 'void main() { print(7); }');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Run'));
+    await tester.pumpAndSettle();
+
+    expect(sent, 'void main() { print(7); }');
   });
 }

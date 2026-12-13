@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Run sends the open file to the run service over HTTPS. Debug and
+         profile builds get this from the tooling; a release build does not,
+         so without this line the Run button fails only in the shipped app. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="Dartia"
         android:name="${applicationName}"

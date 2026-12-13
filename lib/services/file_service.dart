@@ -1,7 +1,42 @@
+import 'dart:convert';
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+
+/// A file the app owns, as shown on the files screen.
+class StoredFile {
+  const StoredFile({
+    required this.name,
+    required this.path,
+    required this.modified,
+    required this.size,
+  });
+
+  final String name;
+  final String path;
+  final DateTime modified;
+  final int size;
+}
+
+/// A file opened in the editor.
+class OpenedFile {
+  OpenedFile({
+    required this.name,
+    required this.path,
+    required this.content,
+    this.reused = false,
+  });
+
+  final String name;
+  final String path;
+  final String content;
+
+  /// True when this is the app's existing copy of a file that was picked
+  /// again, not a copy that was just imported.
+  final bool reused;
+}
 
 /// Reads and writes the editor's own copies of Dart files.
 ///
@@ -12,6 +47,10 @@ import 'package:path_provider/path_provider.dart';
 /// keeps its files in the app's documents directory: [importFile] copies the
 /// picked file there when it is opened, and every save writes to that copy,
 /// which is a path the app owns and can always write.
+///
+/// Because that copy is where the work lives, [importFile] does not make a
+/// second copy when the user picks the same file again: it recognises the
+/// source it imported before and opens the copy that holds their edits.
 class FileService {
   FileService({Future<Directory> Function()? documentsDirectory})
       : _documentsDirectory =
@@ -20,6 +59,9 @@ class FileService {
   /// Subdirectory of the app documents directory that holds edited files.
   static const String editorDirectoryName = 'dartia';
 
+  /// Bookkeeping file mapping an imported name to the copy it became.
+  static const String indexFileName = '.imports.json';
+
   final Future<Directory> Function() _documentsDirectory;
 
   Future<Directory> _editorDirectory() async {
@@ -27,6 +69,44 @@ class FileService {
     final dir = Directory(p.join(base.path, editorDirectoryName));
     await dir.create(recursive: true);
     return dir;
+  }
+
+  /// Every file in the editor directory, newest first.
+  ///
+  /// Bookkeeping files (the import index, the saved session) are dotfiles and
+  /// are left out, so nothing internal shows up on the files screen.
+  Future<List<StoredFile>> listFiles() async {
+    final dir = await _editorDirectory();
+    final files = <StoredFile>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      if (name.startsWith('.')) continue;
+      final stat = await entity.stat();
+      files.add(StoredFile(
+        name: name,
+        path: entity.path,
+        modified: stat.modified,
+        size: stat.size,
+      ));
+    }
+    files.sort((a, b) => b.modified.compareTo(a.modified));
+    return files;
+  }
+
+  /// Reads a file the app owns.
+  Future<String> readFile(String path) => File(path).readAsString();
+
+  /// Opens a file the app already owns, by path.
+  Future<OpenedFile> openStored(String path) async {
+    final file = File(path);
+    final content = await file.readAsString();
+    return OpenedFile(
+      name: p.basename(file.path),
+      path: file.path,
+      content: content,
+      reused: true,
+    );
   }
 
   /// Lets the user pick a `.dart`/`.txt` file and opens the app's own copy of
@@ -46,12 +126,38 @@ class FileService {
   ///
   /// [source] is the throwaway copy `file_picker` made, so it is only read
   /// here and never written to.
+  ///
+  /// Picking the same file a second time returns the copy already in the app
+  /// instead of importing another one. The import index records the content
+  /// each name was imported with, so a genuinely different file that happens
+  /// to share a name still gets its own copy.
   Future<OpenedFile> importFile(File source) async {
     final content = await source.readAsString();
     final name = p.basename(source.path);
-    final targetPath =
-        await _uniquePath(await _editorDirectory(), name);
+    final dir = await _editorDirectory();
+    final index = await _readIndex(dir);
+    final hash = _contentHash(content);
+
+    final record = index[name];
+    if (record != null && record['hash'] == hash) {
+      final recordedPath = record['path'];
+      if (recordedPath is String) {
+        final existing = File(recordedPath);
+        if (await existing.exists()) {
+          return OpenedFile(
+            name: name,
+            path: existing.path,
+            content: await existing.readAsString(),
+            reused: true,
+          );
+        }
+      }
+    }
+
+    final targetPath = await _uniquePath(dir, name);
     await File(targetPath).writeAsString(content, flush: true);
+    index[name] = <String, Object?>{'hash': hash, 'path': targetPath};
+    await _writeIndex(dir, index);
     return OpenedFile(name: name, path: targetPath, content: content);
   }
 
@@ -72,8 +178,27 @@ class FileService {
     return targetPath;
   }
 
+  /// Removes a file the app owns, and the import record that points at it, so
+  /// picking that source again imports a fresh copy.
+  Future<void> delete(String path) async {
+    final file = File(path);
+    if (await file.exists()) await file.delete();
+    final dir = await _editorDirectory();
+    final index = await _readIndex(dir);
+    final stale = [
+      for (final entry in index.entries)
+        if (entry.value['path'] == path) entry.key,
+    ];
+    if (stale.isEmpty) return;
+    for (final name in stale) {
+      index.remove(name);
+    }
+    await _writeIndex(dir, index);
+  }
+
   /// [dir]/[fileName], with a " (2)", " (3)"… suffix if that name is taken,
-  /// so opening two different `notes.dart` files never makes them share a path.
+  /// so opening two different files with the same name never makes them share
+  /// a path.
   Future<String> _uniquePath(Directory dir, String fileName) async {
     var candidate = p.join(dir.path, fileName);
     final stem = p.basenameWithoutExtension(fileName);
@@ -85,12 +210,54 @@ class FileService {
     }
     return candidate;
   }
-}
 
-class OpenedFile {
-  OpenedFile({required this.name, required this.path, required this.content});
+  Future<File> _indexFile(Directory dir) async {
+    final file = File(p.join(dir.path, indexFileName));
+    if (!await file.exists()) {
+      await file.writeAsString('{}', flush: true);
+    }
+    return file;
+  }
 
-  final String name;
-  final String path;
-  final String content;
+  Future<Map<String, Map<String, Object?>>> _readIndex(Directory dir) async {
+    try {
+      final file = await _indexFile(dir);
+      final raw = jsonDecode(await file.readAsString());
+      if (raw is! Map) return <String, Map<String, Object?>>{};
+      return <String, Map<String, Object?>>{
+        for (final entry in raw.entries)
+          if (entry.value is Map)
+            entry.key.toString(): <String, Object?>{
+              for (final field in (entry.value as Map).entries)
+                field.key.toString(): field.value,
+            },
+      };
+    } catch (_) {
+      // A damaged index only costs a duplicate copy on the next import; it is
+      // never worth failing an open over.
+      return <String, Map<String, Object?>>{};
+    }
+  }
+
+  Future<void> _writeIndex(
+    Directory dir,
+    Map<String, Map<String, Object?>> index,
+  ) async {
+    final file = File(p.join(dir.path, indexFileName));
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(jsonEncode(index), flush: true);
+    await temp.rename(file.path);
+  }
+
+  /// FNV-1a, 32 bit: stable across runs and platforms, which is all the import
+  /// index needs to tell "the same source again" from "another file with the
+  /// same name".
+  static int _contentHash(String text) {
+    var hash = 0x811c9dc5;
+    for (final unit in text.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xFFFFFFFF;
+    }
+    return hash;
+  }
 }

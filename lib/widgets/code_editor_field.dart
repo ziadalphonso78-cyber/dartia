@@ -120,6 +120,18 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
                           keyboardType: TextInputType.multiline,
                           style: _codeStyle,
                           cursorColor: theme.colorScheme.primary,
+                          // A keyboard's helpful defaults are destructive in
+                          // code: autocorrect rewrites identifiers, suggestions
+                          // put words in the bar where code should be, and
+                          // smart quotes and dashes replace the characters
+                          // Dart syntax is made of (a " becomes a “ and the
+                          // string literal no longer compiles).
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          smartQuotesType: SmartQuotesType.disabled,
+                          smartDashesType: SmartDashesType.disabled,
+                          textCapitalization: TextCapitalization.none,
+                          enableIMEPersonalizedLearning: false,
                           decoration: const InputDecoration(
                             border: InputBorder.none,
                             isDense: true,
@@ -144,8 +156,11 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
   }
 }
 
-/// Keeps indentation consistent when the user presses enter, and
-/// auto-closes brackets/quotes typed one character at a time.
+/// Keeps indentation consistent when the user presses enter: the new line
+/// starts at the previous line's indent, plus one level when that line ends in
+/// an opening brace.
+///
+/// It only reacts to a single inserted newline, and it never dedents.
 class _AutoIndentFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
