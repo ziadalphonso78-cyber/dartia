@@ -21,9 +21,11 @@ void main() {
 
   switch (outcome) {
     case RunFinished(result: final result):
-      stdout.writeln('status=${result.status} exit=${result.exitCode} '
-          'time=${result.timeSeconds}s memory=${result.memoryKb}kB '
-          'truncated=${result.truncated}');
+      stdout.writeln(
+        'status=${result.status} exit=${result.exitCode} '
+        'time=${result.timeSeconds}s memory=${result.memoryKb}kB '
+        'truncated=${result.truncated}',
+      );
       stdout.writeln('--- stdout ---');
       stdout.write(result.output);
       if (result.error.isNotEmpty) {

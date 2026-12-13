@@ -19,6 +19,7 @@ import 'package:dart_code_editor/screens/editor_screen.dart';
 import 'package:dart_code_editor/screens/files_screen.dart';
 import 'package:dart_code_editor/screens/terminal_screen.dart';
 import 'package:dart_code_editor/services/dart_runner.dart';
+import 'package:dart_code_editor/services/editor_settings.dart';
 import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
 import 'package:flutter/rendering.dart';
@@ -95,6 +96,19 @@ class SyncSessionStore extends SessionStore {
       activeIndex: index is int && index < tabs.length ? index : 0,
     );
   }
+}
+
+/// Hands back a settings state the shot is about, instead of reading the disk.
+class FixedSettingsStore extends SettingsStore {
+  FixedSettingsStore(this.settings);
+
+  final EditorSettings settings;
+
+  @override
+  Future<EditorSettings> load() async => settings;
+
+  @override
+  Future<void> save(EditorSettings next) async {}
 }
 
 const _outputDirectory = 'build/screenshots';
@@ -388,7 +402,7 @@ void main() {
     await tester.tap(find.byTooltip('File'));
     await settleRealWork(tester);
 
-    expect(find.text('Save As'), findsOneWidget);
+    expect(find.text('Save As…'), findsOneWidget);
     await capture(tester, '04-file-menu.png');
   });
 
@@ -454,5 +468,135 @@ void main() {
 
     expect(find.text('Finished'), findsOneWidget);
     await capture(tester, '06-terminal.png');
+  });
+
+  // ---- 0.3.1 ----
+
+  /// Opens the editor on one saved file, with the given settings.
+  Future<void> openEditor(
+    WidgetTester tester,
+    Directory documents,
+    String code, {
+    EditorSettings settings = const EditorSettings(),
+    String name = 'main.dart',
+  }) async {
+    await tester.runAsync(() async {
+      final path = await FileService(documentsDirectory: () async => documents)
+          .save(content: code, suggestedName: name);
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(tabs: [SessionTab(path: path, cursor: 0)], activeIndex: 0),
+      );
+    });
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(settings),
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+  }
+
+  testWidgets('file menu with the 0.3.1 entries', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(tester, documents, 'void main() {\n  print("hi");\n}\n');
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+
+    // The whole menu fits one phone screen at 40dp a row, new entries and all.
+    expect(find.text('Word wrap: off'), findsOneWidget);
+    expect(find.text('Mini toolbar: off'), findsOneWidget);
+    expect(find.text('Read only: off'), findsOneWidget);
+    expect(find.text('Code style'), findsOneWidget);
+    expect(find.text('Format'), findsOneWidget);
+    expect(find.text('Rename…'), findsOneWidget);
+    await capture(tester, '07-file-menu-031.png');
+  });
+
+  testWidgets('light code style', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(
+      tester,
+      documents,
+      'void main() {\n'
+      '  final names = ["Ziad", "Dartia"];\n'
+      '  for (final name in names) {\n'
+      '    print("hello \$name");\n'
+      '  }\n'
+      '}\n',
+      settings: const EditorSettings(styleName: 'Light'),
+    );
+
+    expect(find.text('Code style: Light'), findsNothing);
+    await capture(tester, '09-light-style.png');
+  });
+
+  testWidgets('word wrap on', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(
+      tester,
+      documents,
+      'void main() {\n'
+      '  final message = "a long line that does not fit the width of a phone screen at all, so it has to wrap somewhere";\n'
+      '  print(message);\n'
+      '}\n',
+      settings: const EditorSettings(wordWrap: true),
+    );
+
+    await capture(tester, '10-word-wrap.png');
+  });
+
+  testWidgets('format before and after', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(
+      tester,
+      documents,
+      'void main() {\n'
+      '      final items = [1, 2, 3];\n'
+      '   for (final n in items) {\n'
+      '        print(n);   \n'
+      '   }\n'
+      '}\n',
+    );
+
+    await capture(tester, '11-format-before.png');
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Format'));
+    await settleRealWork(tester);
+
+    await capture(tester, '12-format-after.png');
+  });
+
+  testWidgets('rename dialog', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(tester, documents, 'void main() {\n  print("hi");\n}\n');
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Rename…'));
+    await settleRealWork(tester);
+
+    expect(find.text('Rename'), findsWidgets);
+    await capture(tester, '13-rename-dialog.png');
   });
 }

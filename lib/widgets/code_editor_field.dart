@@ -29,9 +29,9 @@ class CodeEditorField extends StatefulWidget {
   /// tab's edits.
   final UndoHistoryController? undoController;
 
-  /// When true a long line wraps and takes more than one row. The line numbers
-  /// then count logical lines, so they drift for wrapped ones: that is the
-  /// trade, and it is why wrapping is off by default.
+  /// When true a long line wraps and takes more than one row. The gutter still
+  /// lines up: a wrapped line's number sits on its first row and the rows it
+  /// takes are counted, so no number points at the wrong row.
   final bool wordWrap;
 
   /// When true the field refuses edits.
@@ -50,6 +50,7 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
   FocusNode get _focusNode => widget.focusNode ?? _ownFocusNode;
 
   static const double _lineHeight = 20;
+  static const double _gutterWidth = 44;
   static const TextStyle _codeStyle = TextStyle(
     fontFamily: 'monospace',
     fontSize: 14,
@@ -106,6 +107,32 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
 
   int get _lineCount => '\n'.allMatches(widget.controller.text).length + 1;
 
+  /// How many rows each logical line takes when it wraps at [maxWidth].
+  ///
+  /// The gutter draws one number per logical line, so it has to know how tall
+  /// that line grew; measuring it with the same style and width the field uses
+  /// is what keeps a wrapped line's number on its first row instead of drifting
+  /// down the screen.
+  List<int> _wrappedRows(double maxWidth) {
+    final lines = widget.controller.text.split('\n');
+    if (maxWidth <= 0) return List<int>.filled(lines.length, 1);
+    final rows = <int>[];
+    for (final line in lines) {
+      if (line.isEmpty) {
+        rows.add(1);
+        continue;
+      }
+      final painter = TextPainter(
+        text: TextSpan(text: line, style: _codeStyle),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: maxWidth);
+      final count = painter.computeLineMetrics().length;
+      painter.dispose();
+      rows.add(count < 1 ? 1 : count);
+    }
+    return rows;
+  }
+
   /// The width of one character in the editor's monospaced font.
   double get _characterWidth {
     final painter = TextPainter(
@@ -157,73 +184,85 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
         Expanded(
           child: Container(
             color: bg,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _LineNumberColumn(
-                  controller: _lineNumberScroll,
-                  lineCount: _lineCount,
-                  lineHeight: _lineHeight,
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: SingleChildScrollView(
-                      controller: _fieldScroll,
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          // One logical line is one row: a line that does not
-                          // fit scrolls sideways. That keeps the numbers on the
-                          // left lined up with the lines on the right.
-                          final width = widget.wordWrap
-                              ? constraints.maxWidth
-                              : math.max(
-                                  constraints.maxWidth,
-                                  _widestLineWidth() + 24,
-                                );
-                          return SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            controller: _horizontalScroll,
-                            child: SizedBox(
-                              width: width,
-                              child: TextField(
-                                controller: widget.controller,
-                                focusNode: _focusNode,
-                                undoController: widget.undoController,
-                                readOnly: widget.readOnly,
-                                maxLines: null,
-                                minLines: null,
-                                keyboardType: TextInputType.multiline,
-                                style: _codeStyle,
-                                cursorColor: theme.colorScheme.primary,
-                                // A keyboard's helpful defaults are destructive in
-                                // code: autocorrect rewrites identifiers, suggestions
-                                // put words in the bar where code should be, and
-                                // smart quotes and dashes replace the characters
-                                // Dart syntax is made of (a " becomes a “ and the
-                                // string literal no longer compiles).
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                smartQuotesType: SmartQuotesType.disabled,
-                                smartDashesType: SmartDashesType.disabled,
-                                textCapitalization: TextCapitalization.none,
-                                enableIMEPersonalizedLearning: false,
-                                decoration: const InputDecoration(
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.zero,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // The text gets what the gutter and the padding leave: the
+                // wrapping measurement has to use the same width.
+                final textWidth = math.max(
+                  0.0,
+                  constraints.maxWidth - _gutterWidth - 1 - 16,
+                );
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _LineNumberColumn(
+                      controller: _lineNumberScroll,
+                      lineCount: _lineCount,
+                      rows: widget.wordWrap ? _wrappedRows(textWidth) : null,
+                      lineHeight: _lineHeight,
+                      background: bg,
+                    ),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: SingleChildScrollView(
+                          controller: _fieldScroll,
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              // One logical line is one row: a line that does not
+                              // fit scrolls sideways. That keeps the numbers on the
+                              // left lined up with the lines on the right.
+                              final width = widget.wordWrap
+                                  ? constraints.maxWidth
+                                  : math.max(
+                                      constraints.maxWidth,
+                                      _widestLineWidth() + 24,
+                                    );
+                              return SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                controller: _horizontalScroll,
+                                child: SizedBox(
+                                  width: width,
+                                  child: TextField(
+                                    controller: widget.controller,
+                                    focusNode: _focusNode,
+                                    undoController: widget.undoController,
+                                    readOnly: widget.readOnly,
+                                    maxLines: null,
+                                    minLines: null,
+                                    keyboardType: TextInputType.multiline,
+                                    style: _codeStyle,
+                                    cursorColor: theme.colorScheme.primary,
+                                    // A keyboard's helpful defaults are destructive in
+                                    // code: autocorrect rewrites identifiers, suggestions
+                                    // put words in the bar where code should be, and
+                                    // smart quotes and dashes replace the characters
+                                    // Dart syntax is made of (a " becomes a “ and the
+                                    // string literal no longer compiles).
+                                    autocorrect: false,
+                                    enableSuggestions: false,
+                                    smartQuotesType: SmartQuotesType.disabled,
+                                    smartDashesType: SmartDashesType.disabled,
+                                    textCapitalization: TextCapitalization.none,
+                                    enableIMEPersonalizedLearning: false,
+                                    decoration: const InputDecoration(
+                                      border: InputBorder.none,
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                    ),
+                                    inputFormatters: [_AutoIndentFormatter()],
+                                  ),
                                 ),
-                                inputFormatters: [_AutoIndentFormatter()],
-                              ),
-                            ),
-                          );
-                        },
+                              );
+                            },
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -281,18 +320,32 @@ class _LineNumberColumn extends StatelessWidget {
     required this.controller,
     required this.lineCount,
     required this.lineHeight,
+    required this.background,
+    this.rows,
   });
 
   final ScrollController controller;
   final int lineCount;
   final double lineHeight;
 
+  /// Rows each logical line takes, when the text wraps. Null means one row a
+  /// line, which is what happens with wrapping off.
+  final List<int>? rows;
+
+  /// The code area's own colour. The gutter paints it too, so a light code
+  /// style does not leave a dark strip down the left of the code, and the
+  /// numbers pick a shade that reads on it.
+  final Color background;
+
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.onSurfaceVariant
-        .withValues(alpha: 0.5);
-    return SizedBox(
-      width: 44,
+    final color = background.computeLuminance() > 0.5
+        ? const Color(0x8A000000)
+        : const Color(0x8AFFFFFF);
+    final rowCounts = rows;
+    return Container(
+      width: _CodeEditorFieldState._gutterWidth,
+      color: background,
       child: SingleChildScrollView(
         controller: controller,
         physics: const NeverScrollableScrollPhysics(),
@@ -303,13 +356,18 @@ class _LineNumberColumn extends StatelessWidget {
             children: [
               for (var i = 1; i <= lineCount; i++)
                 SizedBox(
-                  height: lineHeight,
-                  child: Text(
-                    '$i',
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 12,
-                      color: color,
+                  height:
+                      lineHeight * (rowCounts == null ? 1 : rowCounts[i - 1]),
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: Text(
+                      '$i',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        height: 1.43,
+                        color: color,
+                      ),
                     ),
                   ),
                 ),
