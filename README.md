@@ -128,8 +128,17 @@ Then:
 
 ```bash
 flutter build appbundle --release
-# build/app/outputs/bundle/release/app-release.aab
+# build/app/outputs/bundle/release/app-release.aab  (Google Play upload)
+
+flutter build apk --release
+# build/app/outputs/flutter-apk/app-release.apk     (installs on a phone)
 ```
+
+Both artifacts are signed with the same upload key. The AAB is the Play upload
+format and cannot be installed directly on a device; the APK is what the PhoEdit
+store links to. The GitHub Actions workflow builds both, checks each signature
+against the upload key's SHA-256, and publishes `dartia-<version>.apk` and
+`dartia-<version>.aab` as release assets.
 
 Without `key.properties` the release build falls back to the debug key so
 `flutter run --release` still works; Play rejects that upload, which is the

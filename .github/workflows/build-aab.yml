@@ -1,4 +1,4 @@
-name: Build release AAB
+name: Build release AAB and APK
 
 on:
   workflow_dispatch:
@@ -83,6 +83,12 @@ jobs:
       - name: Build app bundle
         run: flutter build appbundle --release
 
+      # The store hands out APKs: an AAB cannot be installed on a phone, so the
+      # same run also builds an installable APK from the same source and the
+      # same upload key.
+      - name: Build APK
+        run: flutter build apk --release
+
       # Proves the bundle carries the Dartia upload key, not just some key: the
       # SHA-256 of the signing certificate is asserted against the expected
       # fingerprint, and the job fails loudly on any mismatch. The fingerprint
@@ -115,6 +121,40 @@ jobs:
           } > build/aab-verification.txt
           cat build/aab-verification.txt
 
+      # Same assertion for the APK. keytool reads the v1 signature inside the
+      # APK; apksigner is the fallback for an APK signed with v2 only.
+      - name: Verify the APK is signed with the upload key
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          EXPECTED="63:FF:4B:E0:7A:8B:8B:3C:DA:2E:D4:EF:7C:9A:E4:E2:4C:45:F8:FC:16:F1:CB:0B:1E:35:0E:FC:34:1D:5F:52"
+          ls -l "$APK"
+          if keytool -printcert -jarfile "$APK" > /tmp/apk-cert.txt 2>/dev/null; then
+            echo "read the APK signature with keytool"
+          else
+            APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}" -name apksigner -type f 2>/dev/null | sort -V | tail -1)
+            if [ -z "$APKSIGNER" ]; then
+              echo "::error::Neither keytool nor apksigner could read the APK signature."
+              exit 1
+            fi
+            echo "read the APK signature with $APKSIGNER"
+            "$APKSIGNER" verify --print-certs "$APK" > /tmp/apk-cert.txt
+          fi
+          cat /tmp/apk-cert.txt
+          ACTUAL=$(grep -m1 -iE 'SHA-?256' /tmp/apk-cert.txt | sed -E 's/.*SHA-?256[^:]*:[[:space:]]*//' | tr -d '[:space:]' | tr 'a-f' 'A-F')
+          echo "APK signing certificate SHA-256: $ACTUAL"
+          echo "expected upload key SHA-256:      $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::The APK is NOT signed with the Dartia upload key. Expected $EXPECTED, got $ACTUAL."
+            exit 1
+          fi
+          echo "OK: the APK is signed with the Dartia upload key."
+          {
+            echo "apk_signing_certificate_sha256=$ACTUAL"
+            echo "apk_assertion=passed"
+            echo "apk_bytes=$(stat -c %s "$APK")"
+          } >> build/aab-verification.txt
+
       - name: Upload verification record
         uses: actions/upload-artifact@v4
         with:
@@ -125,30 +165,35 @@ jobs:
       # Publishes the built bundle as a release asset, so the download is a
       # normal release link (stable, resumable, works on a phone) instead of a
       # short-lived artifact. Re-running the same version replaces the asset.
-      - name: Publish the AAB as a release asset
+      - name: Publish the AAB and the APK as release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -1 | cut -d+ -f1)
           TAG="v$VERSION"
-          BUILT=build/app/outputs/bundle/release/app-release.aab
-          ASSET="dartia-$VERSION.aab"
+          BUILT_AAB=build/app/outputs/bundle/release/app-release.aab
+          BUILT_APK=build/app/outputs/flutter-apk/app-release.apk
+          AAB_ASSET="dartia-$VERSION.aab"
+          APK_ASSET="dartia-$VERSION.apk"
           # The asset name is the last segment of the download URL, so upload
-          # under the name people are told, not the Gradle output name.
-          cp "$BUILT" "$ASSET"
-          echo "publishing $ASSET as release $TAG"
+          # under the names people are told, not the Gradle output names.
+          cp "$BUILT_AAB" "$AAB_ASSET"
+          cp "$BUILT_APK" "$APK_ASSET"
+          ls -l "$AAB_ASSET" "$APK_ASSET"
+          echo "publishing $AAB_ASSET and $APK_ASSET as release $TAG"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --target "$GITHUB_SHA" \
               --title "Dartia $VERSION" \
-              --notes "Dartia $VERSION release bundle (AAB), signed with the Dartia upload key. Signing certificate SHA-256: 63:FF:4B:E0:7A:8B:8B:3C:DA:2E:D4:EF:7C:9A:E4:E2:4C:45:F8:FC:16:F1:CB:0B:1E:35:0E:FC:34:1D:5F:52. package com.vecobytex.dartia, versionCode 1, versionName $VERSION."
+              --notes "Dartia $VERSION, signed with the Dartia upload key. Signing certificate SHA-256: 63:FF:4B:E0:7A:8B:8B:3C:DA:2E:D4:EF:7C:9A:E4:E2:4C:45:F8:FC:16:F1:CB:0B:1E:35:0E:FC:34:1D:5F:52. package com.vecobytex.dartia, versionCode 1, versionName $VERSION. dartia-$VERSION.apk installs on a phone; dartia-$VERSION.aab is the Google Play upload bundle."
           fi
-          # Remove any asset of this name from an earlier run, and the earlier
-          # app-release.aab upload, so the release lists exactly one bundle.
-          gh release delete-asset "$TAG" "$ASSET" --yes >/dev/null 2>&1 || true
-          gh release delete-asset "$TAG" app-release.aab --yes >/dev/null 2>&1 || true
-          gh release upload "$TAG" "$ASSET"
+          # Remove any asset of these names from an earlier run, and the earlier
+          # app-release.aab upload, so the release lists exactly one of each.
+          for NAME in "$AAB_ASSET" "$APK_ASSET" app-release.aab; do
+            gh release delete-asset "$TAG" "$NAME" --yes >/dev/null 2>&1 || true
+          done
+          gh release upload "$TAG" "$AAB_ASSET" "$APK_ASSET"
           gh release view "$TAG" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[] | {name, size, state}]}'
 
       - name: Upload AAB
@@ -156,4 +201,11 @@ jobs:
         with:
           name: dartia-release-aab
           path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: dartia-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
