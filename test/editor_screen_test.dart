@@ -1512,12 +1512,12 @@ void main() {
         sender: (method, url, body) async {
           sent.add('$method ${url.path}');
           if (url.path == '/run') {
-            return RelayHttpResponse(
+            return const RelayHttpResponse(
               statusCode: 202,
               body: '{"status":"running","jobId":"job-1"}',
             );
           }
-          return RelayHttpResponse(
+          return const RelayHttpResponse(
             statusCode: 200,
             body:
                 '{"status":"done","result":{"output":"joined: a/b\\n",'
