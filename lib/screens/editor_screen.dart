@@ -1077,14 +1077,30 @@ class _EditorScreenState extends State<EditorScreen>
               onAdd: _addFile,
               trailing: Padding(
                 padding: const EdgeInsets.only(left: 6),
-                child: ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: _active.controller,
-                  builder: (context, value, _) => Text(
-                    caretPositionLabel(value),
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // A locked tab says so where the code is, not only in the
+                    // menu: a tap that does nothing needs an explanation on
+                    // screen.
+                    if (_active.readOnly) ...[
+                      Icon(
+                        Icons.lock,
+                        size: 14,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _active.controller,
+                      builder: (context, value, _) => Text(
+                        caretPositionLabel(value),
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),

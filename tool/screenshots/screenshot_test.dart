@@ -584,6 +584,46 @@ void main() {
     await capture(tester, '12-format-after.png');
   });
 
+  testWidgets('mini toolbar', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(
+      tester,
+      documents,
+      'void main() {\n'
+      '  final names = ["Ziad", "Dartia"];\n'
+      '  for (final name in names) {\n'
+      '    print("hello \$name");\n'
+      '  }\n'
+      '}\n',
+      settings: const EditorSettings(miniToolbar: true),
+    );
+
+    expect(find.byTooltip('Run'), findsNothing);
+    await capture(tester, '14-mini-toolbar.png');
+  });
+
+  testWidgets('read only tab', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(tester, documents, 'void main() {\n  print("hi");\n}\n');
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Read only: off'));
+    await settleRealWork(tester);
+
+    // The tab bar itself says the tab is locked, so the shot is taken with the
+    // menu closed: the lock is the thing to look at.
+    expect(find.byIcon(Icons.lock), findsOneWidget);
+    expect(find.text('main.dart is read only now'), findsOneWidget);
+    await capture(tester, '15-read-only.png');
+  });
+
   testWidgets('rename dialog', (tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
