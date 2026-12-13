@@ -64,6 +64,12 @@ class FileService {
 
   final Future<Directory> Function() _documentsDirectory;
 
+  /// The folder the app keeps its own files in.
+  ///
+  /// The project reader walks a file's imports from here, which is why it is
+  /// public: the editor does not own the layout, this class does.
+  Future<Directory> editorDirectory() => _editorDirectory();
+
   Future<Directory> _editorDirectory() async {
     final base = await _documentsDirectory();
     final dir = Directory(p.join(base.path, editorDirectoryName));

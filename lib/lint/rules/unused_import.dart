@@ -20,7 +20,7 @@ class UnusedImportRule extends LintRule {
     for (final directive in file.directives) {
       if (directive.kind != DartDirectiveKind.import) continue;
       if (!directive.isLocal) continue;
-      final name = projectFileNameFor(directive.uri);
+      final name = resolveImportPath(file.name, directive.uri);
       if (name.isEmpty) continue;
       final target = project.file(name);
       if (target == null) continue;

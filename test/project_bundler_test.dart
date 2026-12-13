@@ -7,7 +7,7 @@ ProjectSource projectOf(Map<String, String> files, {required String entry}) {
     entryName: entry,
     files: <String, ProjectFile>{
       for (final file in files.entries)
-        file.key: ProjectFile(name: file.key, content: file.value),
+        file.key: ProjectFile(path: file.key, content: file.value),
     },
   );
 }
@@ -375,17 +375,50 @@ void main() {
       expect(project.files.length, 1);
     });
 
-    test('a sub-folder path is not a file in the project', () async {
+    test('a sub-folder path is resolved against the file that wrote it', () {
+      expect(resolveImportPath('main.dart', 'lib/util.dart'), 'lib/util.dart');
+      expect(resolveImportPath('lib/main.dart', 'util.dart'), 'lib/util.dart');
+      expect(resolveImportPath('lib/main.dart', '../shared/util.dart'),
+          'shared/util.dart');
+      expect(resolveImportPath('lib/src/main.dart', '../util.dart'),
+          'lib/util.dart');
+      expect(resolveImportPath('main.dart', './util.dart'), 'util.dart');
+      // Nothing that is not a file in the project.
+      expect(resolveImportPath('main.dart', 'dart:io'), '');
+      expect(resolveImportPath('main.dart', 'package:http/http.dart'), '');
+      expect(resolveImportPath('main.dart', '../outside.dart'), '');
+      expect(resolveImportPath('main.dart', '/etc/x.dart'), '');
+      expect(resolveImportPath('main.dart', 'notes.txt'), '');
+    });
+
+    test('a project with folders is followed through them', () async {
+      final files = <String, String>{
+        'bin/main.dart': "import '../lib/util.dart';\n\nvoid main() {}\n",
+        'lib/util.dart': "import 'src/deep.dart';\n\nString util() => deep;\n",
+        'lib/src/deep.dart': "const deep = 'x';\n",
+        'lib/unused.dart': 'void nothing() {}\n',
+      };
+      final project = await loadProject(
+        entryName: 'bin/main.dart',
+        entryContent: files['bin/main.dart']!,
+        readFile: (path) async => files[path],
+      );
+      expect(project.files.keys, <String>[
+        'bin/main.dart',
+        'lib/util.dart',
+        'lib/src/deep.dart',
+      ]);
+      expect(project.missing, isEmpty);
+    });
+
+    test('an import the project does not have is recorded as missing', () async {
       final project = await loadProject(
         entryName: 'main.dart',
-        entryContent: "import 'lib/src/module.dart';\n\nvoid main() {}\n",
-        readFile: (name) async => 'void nothing() {}\n',
+        entryContent: "import 'module.dart';\n\nvoid main() {}\n",
+        readFile: (path) async => null,
       );
       expect(project.files.length, 1);
-      expect(projectFileNameFor('lib/src/module.dart'), '');
-      expect(projectFileNameFor('dart:io'), '');
-      expect(projectFileNameFor('package:http/http.dart'), '');
-      expect(projectFileNameFor('module.dart'), 'module.dart');
+      expect(project.missing, <String>['module.dart']);
     });
   });
 }

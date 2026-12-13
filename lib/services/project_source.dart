@@ -1,18 +1,23 @@
 import 'dart_source_scan.dart';
+import 'project_reader.dart';
 
 /// One file of a project: the entry file, or a file it reaches.
 class ProjectFile {
-  const ProjectFile({required this.name, required this.content, this.path});
+  const ProjectFile({required this.path, required this.content, this.uri});
 
-  /// The name imports use, e.g. `module.dart`.
-  final String name;
+  /// The file's path inside the project, e.g. `main.dart` or `lib/util.dart`.
+  ///
+  /// A path, not a name: a project can hold `a/util.dart` and `b/util.dart`,
+  /// and those are two different files.
+  final String path;
 
   /// The text that will be compiled. For an open tab this is the buffer, not
   /// the last saved copy, so what runs is what the user sees.
   final String content;
 
-  /// Where the app keeps this file, when it is one of the app's own copies.
-  final String? path;
+  /// The document URI when the file lives outside the app, in a folder the
+  /// user granted.
+  final String? uri;
 }
 
 /// What a run sends: the entry file plus every file it reaches through a
@@ -20,37 +25,81 @@ class ProjectFile {
 ///
 /// A project is what the entry file can reach, not every file in the folder. A
 /// tab the entry never imports must not change what a run does, and a file the
-/// user forgot to open must still be there when something imports it.
+/// user never opened must still be there when something imports it.
 class ProjectSource {
-  const ProjectSource({required this.entryName, required this.files});
+  const ProjectSource({
+    required this.entryName,
+    required this.files,
+    this.missing = const <String>[],
+    this.problems = const <String>[],
+  });
 
+  /// The entry file's path inside the project.
   final String entryName;
 
   /// The files, entry first, then in the order they were reached.
   final Map<String, ProjectFile> files;
+
+  /// Paths that an import named and the project does not have.
+  final List<String> missing;
+
+  /// Why a file could not be read, when the reason is more than "not there":
+  /// a project past its size limits, or a file that is not text.
+  final List<String> problems;
 
   bool get isSingleFile => files.length == 1;
   int get fileCount => files.length;
 }
 
 /// Reads a file the project needs, or answers null when there is no such file.
-typedef ProjectFileReader = Future<String?> Function(String name);
+typedef ProjectFileReader = Future<String?> Function(String path);
 
-/// The file name an import points at, or '' when it does not name a file in
-/// the project's own folder.
+/// [path] with the noise taken out: no leading `./`, no doubled slashes.
+String normalizeProjectPath(String path) {
+  final segments = <String>[];
+  for (final segment in path.trim().replaceAll(r'\', '/').split('/')) {
+    if (segment.isEmpty || segment == '.') continue;
+    segments.add(segment);
+  }
+  return segments.join('/');
+}
+
+/// The folder part of [path], or '' when the file sits at the project root.
+String directoryOfProjectPath(String path) {
+  final normalized = normalizeProjectPath(path);
+  final slash = normalized.lastIndexOf('/');
+  return slash < 0 ? '' : normalized.substring(0, slash);
+}
+
+/// The project path an import points at, resolved against the file that wrote
+/// it, or '' when it does not name a file inside the project.
 ///
-/// Dartia keeps its files flat in one folder, so an import can only name a
-/// file next to it. `dart:` and `package:` name libraries that come from
-/// somewhere else, and a path with a folder in it is not something the app can
-/// resolve yet.
-String projectFileNameFor(String uri) {
+/// `lib/util.dart` and `../lib/util.dart` are both resolved to the same path;
+/// an import that climbs above the project root, an absolute path, a
+/// `dart:`/`package:` library and anything that is not a `.dart` file are not
+/// part of the project.
+String resolveImportPath(String fromPath, String uri) {
   final trimmed = uri.trim();
   if (trimmed.isEmpty) return '';
   if (trimmed.startsWith('dart:') || trimmed.startsWith('package:')) return '';
-  final normalized = trimmed.replaceAll('\\', '/');
-  if (normalized.contains('/')) return '';
-  if (!normalized.endsWith('.dart')) return '';
-  return normalized;
+  final cleaned = trimmed.replaceAll(r'\', '/');
+  if (cleaned.startsWith('/')) return '';
+  if (!cleaned.endsWith('.dart')) return '';
+
+  final segments = <String>[];
+  final directory = directoryOfProjectPath(fromPath);
+  if (directory.isNotEmpty) segments.addAll(directory.split('/'));
+  for (final segment in cleaned.split('/')) {
+    if (segment.isEmpty || segment == '.') continue;
+    if (segment == '..') {
+      if (segments.isEmpty) return '';
+      segments.removeLast();
+      continue;
+    }
+    segments.add(segment);
+  }
+  if (segments.isEmpty) return '';
+  return segments.join('/');
 }
 
 /// Collects the entry file and everything it reaches through relative imports.
@@ -62,33 +111,54 @@ Future<ProjectSource> loadProject({
   required String entryName,
   required String entryContent,
   required ProjectFileReader readFile,
+  String? entryUri,
 }) async {
-  final entry = projectFileNameFor(entryName);
+  final entry = normalizeProjectPath(entryName);
   final files = <String, ProjectFile>{};
+  final missing = <String>[];
+  final problems = <String>[];
   final queue = <ProjectFile>[
     ProjectFile(
-      name: entry.isEmpty ? entryName : entry,
+      path: entry.isEmpty ? entryName : entry,
       content: entryContent,
+      uri: entryUri,
     ),
   ];
   while (queue.isNotEmpty) {
     final file = queue.removeAt(0);
-    if (files.containsKey(file.name)) continue;
-    files[file.name] = file;
+    if (files.containsKey(file.path)) continue;
+    files[file.path] = file;
     for (final directive in dartDirectives(file.content)) {
       if (!directive.isLocal) continue;
       if (directive.kind == DartDirectiveKind.partOf) continue;
-      final name = projectFileNameFor(directive.uri);
-      if (name.isEmpty || files.containsKey(name)) continue;
+      final path = resolveImportPath(file.path, directive.uri);
+      // An import the project cannot name is reported by the bundler, which
+      // knows which of the reasons it was.
+      if (path.isEmpty) continue;
+      if (files.containsKey(path)) continue;
       String? content;
       try {
-        content = await readFile(name);
+        content = await readFile(path);
+      } on ProjectReadStop catch (stop) {
+        // The project is past its limits: say so and stop following imports
+        // rather than reporting every later file as missing.
+        problems.add(stop.message);
+        queue.clear();
+        continue;
       } on Object {
         content = null;
       }
-      if (content == null) continue;
-      queue.add(ProjectFile(name: name, content: content));
+      if (content == null) {
+        if (!missing.contains(path)) missing.add(path);
+        continue;
+      }
+      queue.add(ProjectFile(path: path, content: content));
     }
   }
-  return ProjectSource(entryName: files.keys.first, files: files);
+  return ProjectSource(
+    entryName: files.keys.first,
+    files: files,
+    missing: missing,
+    problems: problems,
+  );
 }

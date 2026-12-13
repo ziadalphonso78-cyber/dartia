@@ -24,13 +24,12 @@ class UnresolvedImportRule extends LintRule {
       if (directive.kind == DartDirectiveKind.partOf) continue;
       if (directive.kind == DartDirectiveKind.library) continue;
       if (!directive.isLocal) continue;
-      final name = projectFileNameFor(directive.uri);
+      final name = resolveImportPath(file.name, directive.uri);
       final String message;
       if (name.isEmpty) {
         message =
-            '"${directive.uri}" names a path with a folder in it. Dartia keeps '
-            'its files in one folder, so an import can only name a file next '
-            'to it.';
+            '"${directive.uri}" points outside the project: it climbs above the '
+            'project folder, is an absolute path, or is not a .dart file.';
       } else if (!project.files.containsKey(name)) {
         message =
             'There is no file named $name in this project, so nothing can come '
