@@ -37,6 +37,33 @@ land somewhere that later disappears.
 The consequence: the original file in Downloads is not modified. Files live
 inside the app until an export path exists (see "Not in this build" below).
 
+## 0.3.1: fitting the editor to the person using it
+
+- **Word wrap** on or off, from the file menu. Off is the default: the editor
+  scrolls sideways instead, which is what keeps the line numbers honest. With
+  wrap on, the numbers still count `\n`, so a long wrapped line can drift.
+- **Mini toolbar**: hides the toolbar and the symbol row so the code gets the
+  screen. The caret's line and column stay visible in the tab bar.
+- **Read only** per tab, for reading a file without a stray tap rewriting it.
+  The field refuses input and the menu says which state the tab is in.
+- **Code styles**: Dark, Light, Midnight and Paper. The choice is remembered
+  and applies to the tabs already open.
+- **Format**: a simple, space-based tidy-up, not `dart format`. It re-indents
+  from the braces (two spaces), strips trailing spaces, collapses runs of blank
+  lines and leaves one newline at the end. It does not break long lines, reorder
+  anything or understand the language, and it leaves braces inside strings and
+  comments alone.
+- **New file asks for its name** instead of dropping `untitled1.dart` on you
+  and leaving the naming for later, and it refuses a name that is already open
+  or already in the app's folder.
+- **Rename** (file menu): renames the file on disk and the open tab together,
+  so the tab keeps its text, its undo history and its place in the session. A
+  name another tab already has is refused, and a tab that was never saved is
+  renamed in memory only.
+- **The choices persist** in `.settings.json` next to the edited files, written
+  through a temporary file so a kill mid-write cannot leave half a settings file
+  behind. A damaged file falls back to the defaults instead of blocking startup.
+
 ## 0.3.0: the controls of a real editor
 
 - **A file menu** with New, Open, Open (SAF), Save, Save As, Reload, Share,
@@ -238,15 +265,16 @@ no iOS download for Dartia.
 
 - **Line numbers assume no soft-wrap** — they count `\n` characters, not
   rendered visual lines. Long unwrapped lines make the numbers drift.
-- **No static analysis or "Run" button.** Type-aware completion and executing
-  Dart both need the Dart analysis server / SDK, which cannot run on-device in a
-  shipped mobile app. The autocomplete here is pattern-based.
+- **No static analysis.** Type-aware completion and checking need the Dart
+  analysis server, which cannot run on-device in a shipped mobile app. The
+  autocomplete here is pattern-based. Running works, but through a free online
+  service, not a local SDK: see "Run" above.
 - **Auto-indent never dedents**, and only fires on a single-character insert.
 - **The highlighter is regex-based**, so string interpolation and nested block
   comments are approximate, and a keyword followed by `(` is coloured as a
   function call.
-- **No undo/redo button.** `TextField` gives no undo affordance on mobile.
-- **No find/replace, no wrap toggle, no bracket matching.**
+- **Find has no replace**, and it does not highlight every match at once.
+- **No bracket matching**, and Format is not `dart format`.
 
 ## Not in this build
 
