@@ -31,7 +31,7 @@ class ProjectSource {
     required this.entryName,
     required this.files,
     this.missing = const <String>[],
-    this.problems = const <String>[],
+    this.unreadable = const <String, String>{},
   });
 
   /// The entry file's path inside the project.
@@ -43,9 +43,14 @@ class ProjectSource {
   /// Paths that an import named and the project does not have.
   final List<String> missing;
 
-  /// Why a file could not be read, when the reason is more than "not there":
-  /// a project past its size limits, or a file that is not text.
-  final List<String> problems;
+  /// The files an import named that could not be read, mapped to why: a project
+  /// past its size limits, a file that is not text, or a device that refused
+  /// it. They are not in [files] and they are not in [missing] either, because
+  /// "not there" and "there but unreadable" need different words.
+  final Map<String, String> unreadable;
+
+  /// Why files could not be read, one sentence each.
+  List<String> get problems => unreadable.values.toList(growable: false);
 
   bool get isSingleFile => files.length == 1;
   int get fileCount => files.length;
@@ -116,7 +121,7 @@ Future<ProjectSource> loadProject({
   final entry = normalizeProjectPath(entryName);
   final files = <String, ProjectFile>{};
   final missing = <String>[];
-  final problems = <String>[];
+  final unreadable = <String, String>{};
   final queue = <ProjectFile>[
     ProjectFile(
       path: entry.isEmpty ? entryName : entry,
@@ -140,10 +145,12 @@ Future<ProjectSource> loadProject({
       try {
         content = await readFile(path);
       } on ProjectReadStop catch (stop) {
-        // The project is past its limits: say so and stop following imports
-        // rather than reporting every later file as missing.
-        problems.add(stop.message);
-        queue.clear();
+        // A file that cannot be read is recorded with its path and the reason,
+        // so it is never mistaken for a file that does not exist. A stop that
+        // is about the whole project (past a limit) ends the walk; one that is
+        // about this file alone lets the rest of the project be read.
+        unreadable[stop.path.isEmpty ? path : stop.path] = stop.message;
+        if (stop.fatal) queue.clear();
         continue;
       } on Object {
         content = null;
@@ -159,6 +166,6 @@ Future<ProjectSource> loadProject({
     entryName: files.keys.first,
     files: files,
     missing: missing,
-    problems: problems,
+    unreadable: unreadable,
   );
 }

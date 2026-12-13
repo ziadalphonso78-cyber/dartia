@@ -1,4 +1,5 @@
 import '../services/dart_source_scan.dart';
+import 'module_graph.dart';
 
 /// One file as the rules see it: the text, the text with comments and strings
 /// blanked out, and what was read out of it once.
@@ -34,15 +35,34 @@ class LintFile {
 
 /// The files a run would send, as one project.
 class LintProject {
-  const LintProject({required this.entryName, required this.files});
+  LintProject({
+    required this.entryName,
+    required this.files,
+    this.unreadable = const <String, String>{},
+  });
 
   final String entryName;
 
   final Map<String, LintFile> files;
 
+  /// Files an import named that could not be read, mapped to why. They are not
+  /// in [files], so without this they would look like files that do not exist.
+  final Map<String, String> unreadable;
+
+  /// How the files reach each other, built once and shared by every rule that
+  /// needs it.
+  late final ModuleGraph graph = buildModuleGraph(
+    entryName: entryName,
+    files: files.values,
+    unreadable: unreadable,
+  );
+
   Iterable<LintFile> get all => files.values;
 
   LintFile? file(String name) => files[name];
+
+  /// The file a project-wide rule is given.
+  LintFile get entry => files[entryName] ?? files.values.first;
 
   /// The files other than [name], which is what a cross-file rule compares
   /// against.

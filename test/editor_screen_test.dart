@@ -307,10 +307,12 @@ void main() {
       await tester.tap(find.byTooltip('New file'));
       await tester.pump();
 
-      // The tab strip scrolls, and the caret label takes the right end of it,
-      // so a second tab is only partly on screen: tap the part the user sees.
+      // The tab strip scrolls sideways, so bring the tab into view before
+      // tapping it, the way a user scrolls to it.
       final tabLabel = find.text('untitled1.dart');
-      await tester.tapAt(tester.getTopLeft(tabLabel) + const Offset(24, 10));
+      await tester.ensureVisible(tabLabel);
+      await tester.pumpAndSettle();
+      await tester.tap(tabLabel);
       await tester.pump();
       expect(activeName(tester), 'untitled1.dart');
 

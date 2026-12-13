@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../lint/lint_engine.dart';
+import '../lint/lint_finding.dart';
 import '../services/dart_runner.dart';
 import '../services/project_bundler.dart';
 import 'run_outcome_view.dart';
@@ -8,8 +10,8 @@ import 'run_outcome_view.dart';
 ///
 /// The run itself happens in the sheet, so "Run again" is one tap and the
 /// editor stays behind it. When the project could not be put into the one file
-/// the service compiles, the sheet says what is wrong instead of sending
-/// something that cannot work.
+/// the service compiles, or a file it needs cannot be read, the sheet says what
+/// is wrong instead of sending something that cannot work.
 class RunSheet extends StatefulWidget {
   const RunSheet({
     super.key,
@@ -17,6 +19,8 @@ class RunSheet extends StatefulWidget {
     required this.code,
     required this.runner,
     this.bundle,
+    this.moduleReport,
+    this.onResult,
   });
 
   final String fileName;
@@ -29,6 +33,15 @@ class RunSheet extends StatefulWidget {
   /// The project put into one file. Without it the sheet sends [code] alone.
   final BundleResult? bundle;
 
+  /// What the module rules found in the project: an import that points nowhere,
+  /// a part that is not there, a file that could not be read. Any error among
+  /// them stops the run the same way a merge problem does.
+  final LintReport? moduleReport;
+
+  /// Called with what the service said, so the editor can show the compiler's
+  /// errors on the lines that produced them.
+  final ValueChanged<RunResult>? onResult;
+
   @override
   State<RunSheet> createState() => _RunSheetState();
 }
@@ -39,7 +52,17 @@ class _RunSheetState extends State<RunSheet> {
 
   BundleResult? get _bundle => widget.bundle;
 
-  bool get _blocked => _bundle?.isBlocked ?? false;
+  LintReport? get _module => widget.moduleReport;
+
+  List<LintFinding> get _moduleBlocking => _module?.blocking ?? const [];
+
+  bool get _blocked =>
+      (_bundle?.isBlocked ?? false) || _moduleBlocking.isNotEmpty;
+
+  /// What the sheet actually lists, so the footer's number and the list agree.
+  int get _blockingCount =>
+      _moduleBlocking.length +
+      _ProblemsView.mergeProblemsOf(_bundle, _moduleBlocking).length;
 
   @override
   void initState() {
@@ -52,8 +75,8 @@ class _RunSheetState extends State<RunSheet> {
   }
 
   Future<void> _run() async {
+    if (_blocked) return;
     final bundle = _bundle;
-    if (bundle != null && bundle.isBlocked) return;
     setState(() {
       _running = true;
     });
@@ -74,6 +97,9 @@ class _RunSheetState extends State<RunSheet> {
           memoryKb: result.memoryKb,
         ),
       );
+    }
+    if (outcome is RunFinished) {
+      widget.onResult?.call(outcome.result);
     }
     if (!mounted) return;
     setState(() {
@@ -114,7 +140,10 @@ class _RunSheetState extends State<RunSheet> {
               const Divider(height: 1),
               Expanded(
                 child: _blocked
-                    ? _ProblemsView(bundle: _bundle!)
+                    ? _ProblemsView(
+                        bundle: _bundle,
+                        moduleFindings: _moduleBlocking,
+                      )
                     : RunOutcomeView(outcome: _outcome, running: _running),
               ),
               const Divider(height: 1),
@@ -130,8 +159,8 @@ class _RunSheetState extends State<RunSheet> {
                             )
                           : _blocked
                           ? Text(
-                              'Not sent: ${_bundle!.blockingCount} '
-                              '${_bundle!.blockingCount == 1 ? 'problem' : 'problems'} '
+                              'Not sent: $_blockingCount '
+                              '${_blockingCount == 1 ? 'problem' : 'problems'} '
                               'to fix first.',
                               style: theme.textTheme.bodySmall,
                             )
@@ -158,37 +187,48 @@ class _RunSheetState extends State<RunSheet> {
 
 /// Why the project was not sent.
 class _ProblemsView extends StatelessWidget {
-  const _ProblemsView({required this.bundle});
+  const _ProblemsView({required this.bundle, required this.moduleFindings});
 
-  final BundleResult bundle;
+  final BundleResult? bundle;
+
+  /// The module findings that stop the run.
+  final List<LintFinding> moduleFindings;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final blocking = bundle.problems
-        .where((problem) => problem.blocksRun)
-        .toList();
-    final notes = bundle.problems
-        .where((problem) => !problem.blocksRun)
-        .toList();
+    final mergeProblems = mergeProblemsOf(bundle, moduleFindings);
+    final notes =
+        bundle?.problems.where((problem) => !problem.blocksRun).toList() ??
+        const <BundleProblem>[];
     return ListView(
       padding: const EdgeInsets.only(right: 8, top: 12, bottom: 8),
       children: [
-        Text(
-          'The project could not be put into one file',
-          style: theme.textTheme.titleSmall,
-        ),
+        Text('Nothing was sent', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
         Text(
-          'The run service compiles a single file, so the files this project '
-          'uses are merged before they are sent. Nothing was sent, because '
-          'the merge would have changed what the code means.',
+          'A run sends the files this one reaches, merged into the one file the '
+          'run service compiles. What is wrong below would have been sent as '
+          'code that cannot work, so it was not sent at all.',
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 12),
-        for (final problem in blocking) ...[
-          _ProblemRow(problem: problem, isError: true),
-          const SizedBox(height: 10),
+        if (moduleFindings.isNotEmpty) ...[
+          Text('The project', style: theme.textTheme.labelLarge),
+          const SizedBox(height: 6),
+          for (final finding in moduleFindings) ...[
+            _FindingRow(finding: finding),
+            const SizedBox(height: 10),
+          ],
+        ],
+        if (mergeProblems.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text('Merging into one file', style: theme.textTheme.labelLarge),
+          const SizedBox(height: 6),
+          for (final problem in mergeProblems) ...[
+            _ProblemRow(problem: problem, isError: true),
+            const SizedBox(height: 10),
+          ],
         ],
         if (notes.isNotEmpty) ...[
           const SizedBox(height: 4),
@@ -199,6 +239,76 @@ class _ProblemsView extends StatelessWidget {
             const SizedBox(height: 8),
           ],
         ],
+      ],
+    );
+  }
+
+  /// The problems that are about merging the files into one library.
+  ///
+  /// A missing import, a part that is not there, a name declared twice and a
+  /// file that could not be read are reported by the module rules, with the
+  /// path from the entry file; they are left out here so the same problem is
+  /// not said twice, in two different ways.
+  static List<BundleProblem> mergeProblemsOf(
+    BundleResult? bundle,
+    List<LintFinding> moduleFindings,
+  ) {
+    if (bundle == null) return const <BundleProblem>[];
+    final blocking = bundle.problems.where((problem) => problem.blocksRun);
+    if (moduleFindings.isEmpty) return blocking.toList();
+    return blocking
+        .where((problem) => !_reportedByModuleRules.contains(problem.kind))
+        .toList();
+  }
+
+  static const Set<BundleProblemKind> _reportedByModuleRules =
+      <BundleProblemKind>{
+        BundleProblemKind.missingFile,
+        BundleProblemKind.unsupportedPath,
+        BundleProblemKind.collision,
+        BundleProblemKind.readProblem,
+      };
+}
+
+class _FindingRow extends StatelessWidget {
+  const _FindingRow({required this.finding});
+
+  final LintFinding finding;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = switch (finding.severity) {
+      LintSeverity.error => theme.colorScheme.error,
+      LintSeverity.warning => theme.colorScheme.tertiary,
+      LintSeverity.info => theme.colorScheme.onSurfaceVariant,
+    };
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          finding.severity == LintSeverity.error
+              ? Icons.error_outline
+              : Icons.warning_amber_outlined,
+          size: 18,
+          color: color,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(finding.message, style: theme.textTheme.bodyMedium),
+              const SizedBox(height: 2),
+              Text(
+                '${finding.where} · ${finding.ruleId}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

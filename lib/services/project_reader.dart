@@ -31,9 +31,18 @@ class ProjectLimits {
 /// It is a stop, not a missing file: the run has to say why instead of
 /// pretending the file is not there.
 class ProjectReadStop implements Exception {
-  const ProjectReadStop(this.message);
+  const ProjectReadStop(this.message, {this.path = '', this.fatal = true});
 
   final String message;
+
+  /// The file the stop is about, when it is about one file rather than the
+  /// project as a whole.
+  final String path;
+
+  /// True when reading has to stop for the whole project, because it is past a
+  /// limit; false when only this one file cannot be read and the rest of the
+  /// project still can.
+  final bool fatal;
 
   @override
   String toString() => message;
@@ -63,7 +72,11 @@ class FileProjectReader {
     try {
       return utf8.decode(bytes);
     } on FormatException {
-      throw ProjectReadStop('$path is not UTF-8 text, so it cannot be compiled.');
+      throw ProjectReadStop(
+        '$path is not UTF-8 text, so it cannot be compiled.',
+        path: path,
+        fatal: false,
+      );
     }
   }
 }
@@ -94,6 +107,7 @@ class LimitedReader {
       throw ProjectReadStop(
         'This project reaches more than ${limits.maxFiles} files, and a run '
         'carries at most ${limits.maxFiles}.',
+        path: path,
       );
     }
     final text = await read(path);
@@ -103,12 +117,15 @@ class LimitedReader {
       throw ProjectReadStop(
         '$path is ${_mb(size)}, and a run reads at most '
         '${_mb(limits.maxFileBytes)} of a single file.',
+        path: path,
+        fatal: false,
       );
     }
     if (_bytes + size > limits.maxTotalBytes) {
       throw ProjectReadStop(
         'This project is over ${_mb(limits.maxTotalBytes)} of code, and a run '
         'carries at most that much.',
+        path: path,
       );
     }
     _bytes += size;

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../lint/compiler_errors.dart';
 import '../lint/lint_engine.dart';
 import '../lint/lint_finding.dart';
 import '../lint/lint_project.dart';
@@ -131,6 +133,11 @@ class _EditorScreenState extends State<EditorScreen>
   Timer? _lintTimer;
   int _lintGeneration = 0;
 
+  /// What the last run's compiler said, as findings on the files and lines that
+  /// produced them. Cleared as soon as the code is edited, so a fixed error
+  /// does not stay on screen.
+  List<LintFinding> _runFindings = const <LintFinding>[];
+
   /// Whether the editor has already offered to read the folder an outside
   /// document lives in. It offers once, and then leaves it to the menu.
   bool _askedForProjectAccess = false;
@@ -173,13 +180,23 @@ class _EditorScreenState extends State<EditorScreen>
   void _attach(EditorFile file) {
     file.isDirty.addListener(_syncDirty);
     file.controller.addListener(_scheduleSessionSave);
-    file.controller.addListener(_scheduleLint);
+    file.controller.addListener(_onEdited);
   }
 
   void _detach(EditorFile file) {
     file.isDirty.removeListener(_syncDirty);
     file.controller.removeListener(_scheduleSessionSave);
-    file.controller.removeListener(_scheduleLint);
+    file.controller.removeListener(_onEdited);
+  }
+
+  /// The code changed, so the last run's errors are no longer about this text.
+  void _onEdited() {
+    if (_runFindings.isNotEmpty) {
+      setState(() {
+        _runFindings = const <LintFinding>[];
+      });
+    }
+    _scheduleLint();
   }
 
   @override
@@ -517,8 +534,12 @@ class _EditorScreenState extends State<EditorScreen>
     required String content,
     String? path,
     String? uri,
+    String? projectPath,
+    bool externalPath = false,
   }) {
     final file = EditorFile(name: name, content: content, path: path, uri: uri);
+    file.projectPath = projectPath;
+    file.externalPath = externalPath;
     file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
     _attach(file);
     setState(() {
@@ -859,6 +880,10 @@ class _EditorScreenState extends State<EditorScreen>
       await _saveToDocument(file);
       return;
     }
+    if (file.externalPath) {
+      await _saveToRealPath(file);
+      return;
+    }
     final content = file.content;
     final String path;
     try {
@@ -879,6 +904,36 @@ class _EditorScreenState extends State<EditorScreen>
     });
     _showMessage('Saved to $path');
     // The file has a path now, so it can be reopened on the next launch.
+    unawaited(_saveSession());
+  }
+
+  /// Writes the buffer over the real file it came from.
+  ///
+  /// A failed write leaves the tab exactly as it was, still marked as edited:
+  /// the text is the user's work, and losing it to a permission that was taken
+  /// away would be worse than a save that did not happen.
+  Future<void> _saveToRealPath(EditorFile file) async {
+    final path = file.path;
+    if (path == null) {
+      _showMessage('${file.name} has no path to save to.');
+      return;
+    }
+    final content = file.content;
+    try {
+      await File(path).writeAsString(content, flush: true);
+    } on FileSystemException catch (error) {
+      if (!mounted) return;
+      final reason = error.osError?.message ?? error.message;
+      _showMessage(
+        'Could not save $path: $reason. Your changes are still in the tab.',
+      );
+      return;
+    }
+    if (!mounted || !_files.contains(file)) return;
+    setState(() {
+      file.markSaved(content);
+    });
+    _showMessage('Saved $path');
     unawaited(_saveSession());
   }
 
@@ -1153,6 +1208,7 @@ class _EditorScreenState extends State<EditorScreen>
     }
     if (!mounted) return;
     final bundle = bundleProject(resolved.project);
+    final moduleReport = lintProject(_lintProjectOf(resolved.project));
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1161,7 +1217,9 @@ class _EditorScreenState extends State<EditorScreen>
         fileName: name,
         code: code,
         bundle: bundle,
+        moduleReport: moduleReport,
         runner: _dartRunner,
+        onResult: (result) => _recordRunErrors(name, result),
       ),
     );
   }
@@ -1202,8 +1260,18 @@ class _EditorScreenState extends State<EditorScreen>
       );
     }
 
+    // An open tab is the text the user is looking at, so it wins over the copy
+    // on disk, whichever way the file is reached.
+    Future<String?> readWithOpenTabs(String path) async {
+      for (final open in _files) {
+        final key = open.projectPath ?? open.name;
+        if (key == path) return open.unfoldedContent;
+      }
+      return choice.read(path);
+    }
+
     final limited = LimitedReader(
-      read: choice.read,
+      read: readWithOpenTabs,
       entryContent: entryContent,
     );
     final project = await loadProject(
@@ -1307,22 +1375,39 @@ class _EditorScreenState extends State<EditorScreen>
     final generation = ++_lintGeneration;
     final file = _active;
     final resolved = await _resolveProject(file, file.unfoldedContent);
-    final project = resolved.project;
-    final report = lintProject(
-      LintProject(
-        entryName: project.entryName,
-        files: {
-          for (final entry in project.files.values)
-            entry.path: LintFile(name: entry.path, content: entry.content),
-        },
-      ),
-    );
+    final report = lintProject(_lintProjectOf(resolved.project));
     if (mounted && generation == _lintGeneration) {
       setState(() {
         _lint = report;
       });
     }
     return report;
+  }
+
+  /// The project as the rules see it: the files a run would send, plus the ones
+  /// an import named and the app could not read, so "not there" and "there but
+  /// unreadable" stay different answers.
+  LintProject _lintProjectOf(ProjectSource project) {
+    return LintProject(
+      entryName: project.entryName,
+      files: {
+        for (final entry in project.files.values)
+          entry.path: LintFile(name: entry.path, content: entry.content),
+      },
+      unreadable: project.unreadable,
+    );
+  }
+
+  /// Keeps the compiler's errors, already mapped to the files that produced
+  /// them, so the problems panel can list them by file and open the line.
+  void _recordRunErrors(String entryName, RunResult result) {
+    final findings = result.error.trim().isEmpty
+        ? const <LintFinding>[]
+        : compilerFindings(result.error, entryName: entryName);
+    if (!mounted) return;
+    setState(() {
+      _runFindings = findings;
+    });
   }
 
   Future<void> _showProblems() async {
@@ -1334,6 +1419,8 @@ class _EditorScreenState extends State<EditorScreen>
       showDragHandle: true,
       builder: (sheetContext) => LintPanel(
         report: report,
+        openFileName: _active.name,
+        runFindings: _runFindings,
         onOpen: (finding) {
           Navigator.of(sheetContext).pop();
           unawaited(_openFinding(finding));
@@ -1344,25 +1431,31 @@ class _EditorScreenState extends State<EditorScreen>
 
   /// Opens the file a finding is in and puts the caret on its line.
   Future<void> _openFinding(LintFinding finding) async {
-    var index = _files.indexWhere((file) => file.name == finding.fileName);
+    var index = _files.indexWhere(
+      (file) =>
+          file.projectPath == finding.fileName || file.name == finding.fileName,
+    );
     if (index < 0) {
       final path = await _storedPathNamed(finding.fileName);
       if (path == null) {
+        if (!await _openFromProject(finding.fileName)) return;
+      } else {
+        final String content;
+        try {
+          content = await _fileService.readFile(path);
+        } on Object catch (error) {
+          if (!mounted) return;
+          _showMessage('Could not open ${finding.fileName}: $error');
+          return;
+        }
         if (!mounted) return;
-        _showMessage('${finding.fileName} is not open and has no saved copy.');
-        return;
+        _openAsTab(name: finding.fileName, content: content, path: path);
       }
-      final String content;
-      try {
-        content = await _fileService.readFile(path);
-      } on Object catch (error) {
-        if (!mounted) return;
-        _showMessage('Could not open ${finding.fileName}: $error');
-        return;
-      }
-      if (!mounted) return;
-      _openAsTab(name: finding.fileName, content: content, path: path);
-      index = _files.indexWhere((file) => file.name == finding.fileName);
+      index = _files.indexWhere(
+        (file) =>
+            file.projectPath == finding.fileName ||
+            file.name == finding.fileName,
+      );
       if (index < 0) return;
     }
     final file = _files[index];
@@ -1384,6 +1477,57 @@ class _EditorScreenState extends State<EditorScreen>
       offset: offset + column,
     );
     _editorFocus.requestFocus();
+  }
+
+  /// Opens a file of the project the editor is showing, when it is not a file
+  /// the app owns.
+  ///
+  /// A file that lives in a folder the app only reads is opened to look at, not
+  /// to edit: an edit in this tab would be a copy in the app rather than the
+  /// file the project runs, so the tab says it is read only instead of
+  /// pretending otherwise.
+  Future<bool> _openFromProject(String name) async {
+    final entry = _active;
+    final resolved = await _resolveProject(entry, entry.unfoldedContent);
+    if (!mounted) return false;
+    final projectFile = resolved.project.files[name];
+    if (projectFile == null) {
+      _showMessage('$name is not open and has no saved copy.');
+      return false;
+    }
+    final display = p.basename(name);
+    // Where saving writes: the real file when the app holds "All files
+    // access", the document's URI inside a granted folder otherwise. Either
+    // way the tab edits the project's own file, not a copy.
+    final choice = resolved.choice;
+    final root = choice.root;
+    if (choice.kind == ProjectAccessKind.allFiles && root != null) {
+      _openAsTab(
+        name: display,
+        content: projectFile.content,
+        path: p.join(root, name),
+        projectPath: name,
+        externalPath: true,
+      );
+      return true;
+    }
+    final tree = choice.tree;
+    if (tree != null) {
+      final safEntry = await _storageAccess.entryFor(tree, name);
+      if (!mounted) return false;
+      if (safEntry != null) {
+        _openAsTab(
+          name: display,
+          content: projectFile.content,
+          uri: safEntry.uri,
+          projectPath: name,
+        );
+        return true;
+      }
+    }
+    _openAsTab(name: display, content: projectFile.content, projectPath: name);
+    _showMessage('Opened $name from this project.');
+    return true;
   }
 
   /// Opens a folder the user grants, then one of the Dart files in it.
@@ -1443,9 +1587,7 @@ class _EditorScreenState extends State<EditorScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                granted
-                    ? 'All files access: on'
-                    : 'All files access: off',
+                granted ? 'All files access: on' : 'All files access: off',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               const SizedBox(height: 8),
@@ -1495,14 +1637,29 @@ class _EditorScreenState extends State<EditorScreen>
     final theme = Theme.of(context);
     final report = _lint;
     final errors = report?.errorCount ?? 0;
-    final warnings = report?.warningCount ?? 0;
-    final count = errors + warnings;
+    // The badge counts everything the panel lists, the checks and what the last
+    // run reported, so its number and the panel's first chip always agree.
+    final count = (report?.total ?? 0) + _runFindings.length;
+    final inFile =
+        (report?.countIn(_active.name) ?? 0) +
+        _runFindings
+            .where((finding) => finding.fileName == _active.name)
+            .length;
+    // The badge carries the project's count, and says how much of it is in the
+    // file on screen when the two differ.
+    final label = count == 0
+        ? ''
+        : inFile == count
+        ? '$count'
+        : '$inFile/$count';
     return Stack(
       alignment: Alignment.center,
       children: [
         IconButton(
           icon: const Icon(Icons.rule),
-          tooltip: 'Problems',
+          tooltip: count == 0
+              ? 'Problems'
+              : 'Problems · $inFile in ${_active.name}, $count across the project',
           onPressed: () => unawaited(_showProblems()),
         ),
         if (count > 0)
@@ -1518,7 +1675,7 @@ class _EditorScreenState extends State<EditorScreen>
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
-                '$count',
+                label,
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onPrimary,
                   fontSize: 9,
