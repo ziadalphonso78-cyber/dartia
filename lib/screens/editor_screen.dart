@@ -919,7 +919,9 @@ class _EditorScreenState extends State<EditorScreen>
         children: [
           Icon(icon, size: 18),
           const SizedBox(width: 12),
-          Text(label),
+          // Flexible so a long label or a large system font shrinks instead of
+          // overflowing the menu row.
+          Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
         ],
       ),
     );

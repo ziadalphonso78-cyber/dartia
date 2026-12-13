@@ -204,7 +204,10 @@ void main() {
       await tester.tap(find.byTooltip('New file'));
       await tester.pump();
 
-      await tester.tap(find.text('untitled1.dart'));
+      // The tab strip scrolls, and the caret label takes the right end of it,
+      // so a second tab is only partly on screen: tap the part the user sees.
+      final tabLabel = find.text('untitled1.dart');
+      await tester.tapAt(tester.getTopLeft(tabLabel) + const Offset(24, 10));
       await tester.pump();
       expect(activeName(tester), 'untitled1.dart');
 
@@ -531,7 +534,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'a\nbb\nccc');
     await tester.pumpAndSettle();
 
-    expect(find.text('Ln 3, Col 4'), findsOneWidget);
+    expect(find.text('Ln 3:4'), findsOneWidget);
   });
 
   testWidgets('find in file counts the matches and selects the next one', (

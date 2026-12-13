@@ -76,10 +76,13 @@ class EditorToolbar extends StatelessWidget {
   }
 }
 
-/// "Ln 4, Col 12" for the caret in [value], counting from 1 like every editor.
+/// "Ln 4:12" for the caret in [value], counting from 1 like every editor.
+///
+/// Short on purpose: the label sits in the tab bar, where every pixel it
+/// takes comes out of the strip of open tabs.
 String caretPositionLabel(TextEditingValue value) {
   final offset = value.selection.baseOffset;
-  if (offset < 0 || offset > value.text.length) return 'Ln 1, Col 1';
+  if (offset < 0 || offset > value.text.length) return 'Ln 1:1';
   var line = 1;
   var lineStart = 0;
   for (var i = 0; i < offset; i++) {
@@ -88,5 +91,5 @@ String caretPositionLabel(TextEditingValue value) {
       lineStart = i + 1;
     }
   }
-  return 'Ln $line, Col ${offset - lineStart + 1}';
+  return 'Ln $line:${offset - lineStart + 1}';
 }
