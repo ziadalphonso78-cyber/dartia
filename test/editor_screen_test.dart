@@ -1364,7 +1364,7 @@ void main() {
       findsNWidgets(2),
       reason: 'the status chip and the section heading both say it',
     );
-    expect(find.text('code.dart:1:5: Error: expected ;'), findsOneWidget);
+    expect(find.text('main.dart:1:5: Error: expected ;'), findsOneWidget);
     expect(find.textContaining('exit 254'), findsOneWidget);
   });
 

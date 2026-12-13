@@ -39,6 +39,43 @@ That is still true for everything the app creates itself, and for
 the exception: it is edited through its own URI, in place, with the original
 document as the file that gets written (see 0.4.0 below).
 
+## 0.6.0: a project of files, and checks that read all of it
+
+Until 0.5.0 a run sent one file, so a file that imported another one failed with
+`Error when reading 'module.dart': No such file or directory`: the run service
+compiles exactly one file, and there was no second file to compile.
+
+- **A run sends the project.** The entry file plus every file it reaches through
+  a relative import is merged into the one file the service compiles:
+  dependencies first, the entry last, `dart:` imports hoisted once at the top,
+  and every local `import`, `export` and `part` directive replaced by the code it
+  pointed at. A project is what the entry reaches, not every file in the folder,
+  so a tab nothing imports cannot change what a run does. A single file is sent
+  byte for byte as it is.
+- **`import 'module.dart' as m;` keeps working.** A prefix only exists because
+  two libraries are separate; once the files are one library, `m.greet()` is
+  rewritten to `greet()`. That rewrite only happens when `greet` is declared in
+  `module.dart` and nowhere else. When the name is not there, when two files
+  declare it, or when the importing file declares it too, the sheet names both
+  files and the line and sends nothing, instead of quietly pointing at a
+  different declaration.
+- **Errors name the file the user has.** The service reports `code.dart:4:9`;
+  the sheet maps that back to `module.dart:4:9` through the line map of the
+  merge.
+- **The checks are rules, and each rule is a file.** *Problems* — the rule button
+  in the title bar, or *Problems…* in the file menu — runs six checks over the
+  whole project: unbalanced brackets, a statement that ends a block with no `;`,
+  a local that is never read, an import of a file the project does not have, an
+  import nothing uses, and the same top-level name in two files. A finding opens
+  the file at its line. A rule is one file under `lib/lint/rules/` plus one line
+  in `lib/lint/rules.dart`; nothing else changes, and a rule that throws is
+  reported as a finding instead of taking the other checks down with it.
+- **What one file cannot do is said out loud** rather than faked: `package:`
+  imports (the service has no packages), `show`/`hide` on a project import
+  (dropped, with a note), and a real library boundary — two files that each
+  declare `_helper` collide once they are one library, and that is reported
+  before anything is sent.
+
 ## 0.5.0: the editing aids a phone keyboard needs
 
 - **Closing brackets and quotes come in pairs.** Typing `(`, `[`, `{`, `"` or
@@ -71,7 +108,9 @@ artifact (+36%) and about 2.9 s for the first analysis on a desktop VM.
 But the analyzer needs a real Dart SDK on disk, and a shipped app has none:
 without one it throws `PathNotFoundException` immediately. Shipping the SDK's
 `lib` is 93 MB. So type-aware diagnostics wait for a decision between shipping
-that weight, analyzing on a server, or writing a small linter of our own.
+that weight, analyzing on a server, or writing a small linter of our own. 0.6.0
+took the third road: the checks in *Problems* are rules of our own, with no SDK
+and no added weight.
 
 ## 0.4.0: editing the file where the user keeps it
 
@@ -200,6 +239,11 @@ guest endpoint, which compiles and executes it and returns what happened:
   output (the sheet says when the output was cut), 512 MB.
 - **What comes back:** stdout, stderr, the exit code, the run time and the
   memory. 0 is a clean run, 254 a compile error, 255 an uncaught exception.
+- **A project is merged before it is sent.** The service compiles one file, so
+  the entry file and everything it reaches through a relative import go out as
+  one library (see 0.6.0). The sheet says how many files and lines went, and an
+  error reported against the merged text is mapped back to the file and line it
+  came from.
 
 `dart run tool/run_probe.dart` runs one program through the same code the app
 uses, over the real network, and prints the result.
@@ -242,6 +286,15 @@ lib/
     session_store.dart            # the open tabs and carets across restarts
     export_service.dart           # share a file with another app
     dart_runner.dart              # send the buffer to the run service
+    dart_source_scan.dart         # the one scan of code vs strings and comments
+    project_source.dart           # the entry file and what it reaches
+    project_bundler.dart          # those files as the one file the service compiles
+  lint/
+    lint_rule.dart                # what a rule is: id, description, check()
+    lint_project.dart             # the files as the rules see them
+    lint_engine.dart              # run every rule over every file
+    rules.dart                    # the registry: one line per rule
+    rules/                        # one file per check
   widgets/
     code_editor_field.dart        # line numbers + highlighted TextField + suggestion bar
     file_tab_bar.dart             # tab strip
@@ -249,6 +302,7 @@ lib/
     run_outcome_view.dart         # the run result view both panels share
     editor_toolbar.dart           # undo/redo/find/caret/save/run/close + Ln, Col
     symbol_bar.dart               # the keys a phone keyboard hides
+    lint_panel.dart               # the problems list, tap to open the line
   screens/
     editor_screen.dart            # tabs, saving, sharing, running
     files_screen.dart             # the files the app owns
@@ -258,6 +312,9 @@ test/
   file_service_test.dart          # open/save round trip on a real temp directory
   editor_screen_test.dart         # tab close, back guard, autosave, Save
   dart_syntax_highlighter_test.dart
+  dart_source_scan_test.dart      # the mask, the directives, top-level names
+  project_bundler_test.dart       # merging, prefixes, parts, line map
+  lint_rules_test.dart            # each rule, and the engine around them
 android/                          # generated by `flutter create`, applicationId com.vecobytex.dartia
 assets/icon/                      # icon sources (not bundled into the app)
 store/play_store_icon_512.png     # Play Console listing icon
@@ -360,6 +417,13 @@ no iOS download for Dartia.
   shared out rather than written into Downloads.
 - **No go-to-line**, and find in file does not replace text or highlight every
   match at once: it selects the match it jumps to.
+- **No `package:` imports and no sub-folder paths.** The run service has no pub
+  packages, and Dartia keeps its files flat in one folder, so a run can use
+  `dart:` libraries and the files next to the entry file. Both are reported
+  before anything is sent.
+- **The checks are not the analyzer.** They read the text, not the types: a
+  misspelled name, a wrong argument or a missing override is not caught. See
+  "Why diagnostics are not in this build" above.
 - **The caret does not scroll itself into view** when the toolbar moves it; the
   document scrolls, and the editor is short enough on a phone that this has not
   been a problem yet.

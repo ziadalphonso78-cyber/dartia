@@ -876,4 +876,179 @@ void main() {
     expect(find.text('Rename'), findsWidgets);
     await capture(tester, '13-rename-dialog.png');
   });
+
+  /// A project of two files, opened the way a user has it: both tabs, main.dart
+  /// active, module.dart next to it on disk.
+  Future<void> openProject(
+    WidgetTester tester,
+    Directory documents, {
+    required String mainCode,
+    required String moduleCode,
+    DartRunner? runner,
+    EditorSettings settings = const EditorSettings(),
+  }) async {
+    await tester.runAsync(() async {
+      final service = FileService(documentsDirectory: () async => documents);
+      final mainPath = await service.save(
+        content: mainCode,
+        suggestedName: 'main.dart',
+      );
+      final modulePath = await service.save(
+        content: moduleCode,
+        suggestedName: 'module.dart',
+      );
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(
+          tabs: [
+            SessionTab(path: mainPath, cursor: 0),
+            SessionTab(path: modulePath, cursor: 0),
+          ],
+          activeIndex: 0,
+        ),
+      );
+    });
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(settings),
+          dartRunner: runner,
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+  }
+
+  testWidgets('a run of a project of two files', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    // The answer below is the real one the service gave for this exact program
+    // on 13 Dec 2026, recorded through tool/bundle_probe.dart.
+    final runner = DartRunner(
+      sender: (code, stdin) async => const RunHttpResponse(
+        statusCode: 200,
+        body:
+            '{"output":"Hello, Hello, World!\\n42\\n","error":"",'
+            '"status":"success","exit_code":0,"signal":null,'
+            '"truncated":false,"time":"0.4605","memory":"229668",'
+            '"total":"0.48","time_limit":5,"memory_limit":512}',
+      ),
+    );
+
+    await openProject(
+      tester,
+      documents,
+      mainCode:
+          "import 'module.dart' as m;\n"
+          '\n'
+          'void main() {\n'
+          "  print(m.greet('Hello, World!'));\n"
+          '  print(m.twice(21));\n'
+          '}\n',
+      moduleCode:
+          'String greet(String name) {\n'
+          "  return 'Hello, \$name';\n"
+          '}\n'
+          '\n'
+          'int twice(int value) => value * 2;\n',
+      runner: runner,
+      // Wrapped, so the whole of both statements is readable in the shot.
+      settings: const EditorSettings(wordWrap: true),
+    );
+
+    await tester.tap(find.byTooltip('Run'));
+    await settleRealWork(tester);
+
+    expect(find.text('Hello, Hello, World!\n42\n'), findsOneWidget);
+    expect(
+      find.textContaining('2 files'),
+      findsWidgets,
+      reason: 'the sheet says how many files went',
+    );
+    await capture(tester, '23-project-run.png');
+  });
+
+  testWidgets('the problems panel', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openProject(
+      tester,
+      documents,
+      mainCode:
+          "import 'module.dart';\n"
+          '\n'
+          "String helper() => 'from main';\n"
+          '\n'
+          'void main() {\n'
+          '  final unused = 1;\n'
+          "  print(greet('Ziad'))\n"
+          '}\n',
+      moduleCode:
+          'String greet(String name) {\n'
+          "  return 'Hello, \$name';\n"
+          '}\n'
+          '\n'
+          "String helper() => 'from module';\n",
+    );
+
+    await tester.tap(find.byTooltip('Problems'));
+    await settleRealWork(tester);
+
+    expect(find.text('Problems'), findsWidgets);
+    expect(find.textContaining('in 2 files'), findsOneWidget);
+    expect(find.textContaining('helper'), findsWidgets);
+    await capture(tester, '24-problems-panel.png');
+  });
+
+  testWidgets('a run that is refused before it is sent', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    var sent = false;
+    final runner = DartRunner(
+      sender: (code, stdin) async {
+        sent = true;
+        return const RunHttpResponse(
+          statusCode: 200,
+          body: '{"status":"success","exit_code":0}',
+        );
+      },
+    );
+
+    await openProject(
+      tester,
+      documents,
+      mainCode:
+          "import 'module.dart' as m;\n"
+          '\n'
+          'void main() {\n'
+          '  print(m.missing());\n'
+          '}\n',
+      moduleCode:
+          'String greet(String name) {\n'
+          "  return 'Hello, \$name';\n"
+          '}\n',
+      runner: runner,
+    );
+
+    await tester.tap(find.byTooltip('Run'));
+    await settleRealWork(tester);
+
+    expect(
+      find.textContaining('could not be put into one file'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('"missing" is not declared in module.dart'),
+      findsOneWidget,
+    );
+    expect(sent, isFalse, reason: 'nothing was sent to the service');
+    await capture(tester, '25-run-blocked.png');
+  });
 }
