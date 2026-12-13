@@ -37,65 +37,39 @@ class EditorToolbar extends StatelessWidget {
         color: theme.colorScheme.surfaceContainerHigh,
         border: Border(top: BorderSide(color: theme.dividerColor)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            ValueListenableBuilder<UndoHistoryValue>(
+              valueListenable: undoHistory,
+              builder: (context, value, _) => Row(
                 children: [
-                  ValueListenableBuilder<UndoHistoryValue>(
-                    valueListenable: undoHistory,
-                    builder: (context, value, _) => Row(
-                      children: [
-                        _button(
-                          Icons.undo,
-                          'Undo',
-                          value.canUndo ? onUndo : null,
-                        ),
-                        _button(
-                          Icons.redo,
-                          'Redo',
-                          value.canRedo ? onRedo : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                  _button(Icons.search, 'Find in file', onFind),
-                  _button(Icons.keyboard_arrow_left, 'Caret left', onCaretLeft),
-                  _button(
-                    Icons.keyboard_arrow_right,
-                    'Caret right',
-                    onCaretRight,
-                  ),
-                  _button(Icons.save_outlined, 'Save', onSave),
-                  _button(Icons.play_arrow, 'Run', onRun),
-                  _button(Icons.close, 'Close tab', onCloseTab),
+                  _button(Icons.undo, 'Undo', value.canUndo ? onUndo : null),
+                  _button(Icons.redo, 'Redo', value.canRedo ? onRedo : null),
                 ],
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: controller,
-              builder: (context, value, _) => Text(
-                caretPositionLabel(value),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        ],
+            _button(Icons.search, 'Find in file', onFind),
+            _button(Icons.keyboard_arrow_left, 'Caret left', onCaretLeft),
+            _button(Icons.keyboard_arrow_right, 'Caret right', onCaretRight),
+            _button(Icons.save_outlined, 'Save', onSave),
+            _button(Icons.play_arrow, 'Run', onRun),
+            _button(Icons.close, 'Close tab', onCloseTab),
+          ],
+        ),
       ),
     );
   }
 
   Widget _button(IconData icon, String tooltip, VoidCallback? onPressed) {
+    // Seven buttons and the caret position have to fit across a 360dp phone,
+    // so each button is 36 wide and the row can still scroll if it cannot.
     return IconButton(
-      icon: Icon(icon, size: 20),
+      icon: Icon(icon, size: 19),
       tooltip: tooltip,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
       visualDensity: VisualDensity.compact,
       onPressed: onPressed,
     );

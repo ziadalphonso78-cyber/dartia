@@ -163,6 +163,35 @@ class FileService {
     return OpenedFile(name: name, path: targetPath, content: content);
   }
 
+  /// Whether a file the app owns already uses this name.
+  Future<bool> nameTaken(String name) async {
+    final dir = await _editorDirectory();
+    return File(p.join(dir.path, name)).exists();
+  }
+
+  /// Renames a file the app owns and returns its new path.
+  ///
+  /// It refuses a name that is already taken rather than inventing a " (2)"
+  /// suffix: a rename the user typed should either happen or say why not.
+  Future<String> rename({required String path, required String newName}) async {
+    final file = File(path);
+    final target = p.join(p.dirname(path), newName);
+    if (target == path) return path;
+    if (await File(target).exists()) {
+      throw FileSystemException('A file named $newName already exists', target);
+    }
+    await file.rename(target);
+    final dir = await _editorDirectory();
+    final index = await _readIndex(dir);
+    for (final entry in index.entries) {
+      if (entry.value['path'] == path) {
+        entry.value['path'] = target;
+      }
+    }
+    await _writeIndex(dir, index);
+    return target;
+  }
+
   /// Writes [content] to [path] and returns the path it wrote to.
   ///
   /// When [path] is null (a file that has never been saved) a new file named

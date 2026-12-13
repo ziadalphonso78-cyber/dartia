@@ -15,6 +15,8 @@ class CodeEditorField extends StatefulWidget {
     required this.controller,
     this.focusNode,
     this.undoController,
+    this.wordWrap = false,
+    this.readOnly = false,
   });
 
   final DartCodeController controller;
@@ -26,6 +28,14 @@ class CodeEditorField extends StatefulWidget {
   /// Undo history for the buffer, so the toolbar's undo and redo act on this
   /// tab's edits.
   final UndoHistoryController? undoController;
+
+  /// When true a long line wraps and takes more than one row. The line numbers
+  /// then count logical lines, so they drift for wrapped ones: that is the
+  /// trade, and it is why wrapping is off by default.
+  final bool wordWrap;
+
+  /// When true the field refuses edits.
+  final bool readOnly;
 
   @override
   State<CodeEditorField> createState() => _CodeEditorFieldState();
@@ -140,7 +150,7 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bg = theme.colorScheme.surface;
+    final bg = widget.controller.theme.background;
 
     return Column(
       children: [
@@ -166,10 +176,12 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
                           // One logical line is one row: a line that does not
                           // fit scrolls sideways. That keeps the numbers on the
                           // left lined up with the lines on the right.
-                          final width = math.max(
-                            constraints.maxWidth,
-                            _widestLineWidth() + 24,
-                          );
+                          final width = widget.wordWrap
+                              ? constraints.maxWidth
+                              : math.max(
+                                  constraints.maxWidth,
+                                  _widestLineWidth() + 24,
+                                );
                           return SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             controller: _horizontalScroll,
@@ -179,6 +191,7 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
                                 controller: widget.controller,
                                 focusNode: _focusNode,
                                 undoController: widget.undoController,
+                                readOnly: widget.readOnly,
                                 maxLines: null,
                                 minLines: null,
                                 keyboardType: TextInputType.multiline,

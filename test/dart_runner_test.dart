@@ -16,7 +16,8 @@ void main() {
   test('a clean run reports the output and exit 0', () async {
     final runner = runnerAnswering(
       statusCode: 200,
-      body: '{"output":"hello\\n","error":"","status":"success",'
+      body:
+          '{"output":"hello\\n","error":"","status":"success",'
           '"exit_code":0,"truncated":false,"time":"0.3501","memory":"223280"}',
     );
 
@@ -35,7 +36,8 @@ void main() {
   test('an uncaught exception keeps stdout and reports exit 255', () async {
     final runner = runnerAnswering(
       statusCode: 200,
-      body: '{"output":"before\\n","error":"Unhandled exception:\\nBad state: boom",'
+      body:
+          '{"output":"before\\n","error":"Unhandled exception:\\nBad state: boom",'
           '"status":"error","exit_code":255,"truncated":false}',
     );
 
@@ -51,7 +53,8 @@ void main() {
   test('a compile failure is recognised by its exit code', () async {
     final runner = runnerAnswering(
       statusCode: 200,
-      body: '{"output":"","error":"code.dart:1:23: Error: A value of type ...",'
+      body:
+          '{"output":"","error":"code.dart:1:23: Error: A value of type ...",'
           '"status":"error","exit_code":254}',
     );
 
@@ -65,7 +68,8 @@ void main() {
   test('the service time limit is recognised', () async {
     final runner = runnerAnswering(
       statusCode: 200,
-      body: '{"output":"","error":"","status":"error","exit_code":124,'
+      body:
+          '{"output":"","error":"","status":"error","exit_code":124,'
           '"time":"5.0162","truncated":false}',
     );
 
@@ -78,7 +82,8 @@ void main() {
   test('output the service cut off is flagged', () async {
     final runner = runnerAnswering(
       statusCode: 200,
-      body: '{"output":"line\\n","error":"","status":"success","exit_code":0,'
+      body:
+          '{"output":"line\\n","error":"","status":"success","exit_code":0,'
           '"truncated":true}',
     );
 
@@ -96,7 +101,10 @@ void main() {
   });
 
   test('a server error is a failure and does not throw', () async {
-    final runner = runnerAnswering(statusCode: 503, body: 'no healthy upstream');
+    final runner = runnerAnswering(
+      statusCode: 503,
+      body: 'no healthy upstream',
+    );
 
     final outcome = await runner.run('void main() {}');
 
@@ -123,40 +131,47 @@ void main() {
     expect((outcome as RunFailed).message, contains('connection'));
   });
 
-  test('an answer that never comes times out instead of hanging forever',
-      () async {
-    final runner = DartRunner(
-      timeout: const Duration(milliseconds: 50),
-      sender: (code, stdin) => Future<RunHttpResponse>.delayed(
-        const Duration(seconds: 5),
-        () => const RunHttpResponse(statusCode: 200, body: '{}'),
-      ),
-    );
+  test(
+    'an answer that never comes times out instead of hanging forever',
+    () async {
+      final runner = DartRunner(
+        timeout: const Duration(milliseconds: 50),
+        sender: (code, stdin) => Future<RunHttpResponse>.delayed(
+          const Duration(seconds: 5),
+          () => const RunHttpResponse(statusCode: 200, body: '{}'),
+        ),
+      );
 
-    final outcome = await runner.run('void main() {}');
+      final outcome = await runner.run('void main() {}');
 
-    expect(outcome, isA<RunFailed>());
-    expect((outcome as RunFailed).message, contains('in time'));
-  });
+      expect(outcome, isA<RunFailed>());
+      expect((outcome as RunFailed).message, contains('in time'));
+    },
+  );
 
   test('the code and stdin are what reach the service', () async {
     String? sentCode;
     String? sentStdin;
-    final runner = DartRunner(sender: (code, stdin) async {
-      sentCode = code;
-      sentStdin = stdin;
-      return const RunHttpResponse(
-        statusCode: 200,
-        body: '{"status":"success","exit_code":0}',
-      );
-    });
+    final runner = DartRunner(
+      sender: (code, stdin) async {
+        sentCode = code;
+        sentStdin = stdin;
+        return const RunHttpResponse(
+          statusCode: 200,
+          body: '{"status":"success","exit_code":0}',
+        );
+      },
+    );
 
     await runner.run('void main() { print(1); }', stdin: 'ziad');
 
     expect(sentCode, 'void main() { print(1); }');
     expect(sentStdin, 'ziad');
-    expect(DartRunner.compilerId, 'dart-3.13',
-        reason: 'Dart 3.13 is the version the guest service actually runs');
+    expect(
+      DartRunner.compilerId,
+      'dart-3.13',
+      reason: 'Dart 3.13 is the version the guest service actually runs',
+    );
     expect(DartRunner.endpoint, contains('onlinecompiler.io'));
   });
 

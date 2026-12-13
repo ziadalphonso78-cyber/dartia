@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/editor_file.dart';
+import '../services/dart_formatter.dart';
 import '../services/dart_runner.dart';
+import '../services/dart_syntax_highlighter.dart';
+import '../services/editor_settings.dart';
 import '../services/export_service.dart';
 import '../services/file_service.dart';
 import '../services/session_store.dart';
@@ -30,6 +33,7 @@ class EditorScreen extends StatefulWidget {
     this.sessionStore,
     this.exportService = const ExportService(),
     this.dartRunner,
+    this.settingsStore,
   });
 
   /// Overridable so tests can supply a service that does no file IO. The app
@@ -46,6 +50,9 @@ class EditorScreen extends StatefulWidget {
   /// Overridable so tests can run the editor without reaching the network.
   final DartRunner? dartRunner;
 
+  /// Overridable so tests do not touch app storage for the editor settings.
+  final SettingsStore? settingsStore;
+
   @override
   State<EditorScreen> createState() => _EditorScreenState();
 }
@@ -55,6 +62,9 @@ class _EditorScreenState extends State<EditorScreen>
   late final FileService _fileService = widget.fileService ?? FileService();
   late final SessionStore _sessionStore = widget.sessionStore ?? SessionStore();
   late final DartRunner _dartRunner = widget.dartRunner ?? DartRunner();
+  late final SettingsStore _settingsStore =
+      widget.settingsStore ?? SettingsStore();
+  EditorSettings _settings = const EditorSettings();
 
   final List<EditorFile> _files = [
     EditorFile(name: 'main.dart', content: _welcomeSnippet),
@@ -91,6 +101,7 @@ class _EditorScreenState extends State<EditorScreen>
     WidgetsBinding.instance.addObserver(this);
     _attach(_files.first);
     _searchField.addListener(_runSearch);
+    unawaited(_loadSettings());
     unawaited(_restoreSession());
   }
 
@@ -166,6 +177,9 @@ class _EditorScreenState extends State<EditorScreen>
           content: opened.content,
           path: opened.path,
         );
+        file.controller.setTheme(
+          DartHighlightTheme.byName(_settings.styleName),
+        );
         final offset = tab.cursor > opened.content.length
             ? opened.content.length
             : tab.cursor;
@@ -198,6 +212,35 @@ class _EditorScreenState extends State<EditorScreen>
     });
     _disposeAfterFrame(replaced);
     _syncDirty();
+  }
+
+  Future<void> _loadSettings() async {
+    final settings = await _settingsStore.load();
+    if (!mounted) return;
+    setState(() {
+      _settings = settings;
+      _applyStyle();
+    });
+  }
+
+  /// Gives every open buffer the current palette.
+  void _applyStyle() {
+    final theme = DartHighlightTheme.byName(_settings.styleName);
+    for (final file in _files) {
+      file.controller.setTheme(theme);
+    }
+  }
+
+  Future<void> _updateSettings(EditorSettings next) async {
+    setState(() {
+      _settings = next;
+      _applyStyle();
+    });
+    try {
+      await _settingsStore.save(next);
+    } catch (_) {
+      // Losing a preference is not worth interrupting the editor over.
+    }
   }
 
   void _scheduleSessionSave() {
@@ -256,11 +299,83 @@ class _EditorScreenState extends State<EditorScreen>
 
   void _addFile() {
     final file = EditorFile(name: 'untitled${_untitledCount++}.dart');
+    file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
     _attach(file);
     setState(() {
       _files.add(file);
       _activeIndex = _files.length - 1;
     });
+    unawaited(_saveSession());
+  }
+
+  /// Starts a new file under a name the user types, instead of dropping an
+  /// "untitled1.dart" on them and leaving the naming for later.
+  Future<void> _newFileNamed() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _FileNameDialog(
+        initialName: 'untitled$_untitledCount.dart',
+        title: 'New file',
+        confirmLabel: 'Create',
+      ),
+    );
+    if (name == null || !mounted) return;
+    if (_files.any((file) => file.name == name)) {
+      _showMessage('"$name" is already open.');
+      return;
+    }
+    if (await _fileService.nameTaken(name)) {
+      if (!mounted) return;
+      _showMessage('"$name" already exists. Open it instead.');
+      return;
+    }
+    if (!mounted) return;
+    _openAsTab(name: name, content: '');
+  }
+
+  /// Renames the active file: the file on disk and the open tab, so the tab
+  /// keeps its text, its history and its place in the session.
+  Future<void> _renameActiveFile() async {
+    final file = _active;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _FileNameDialog(
+        initialName: file.name,
+        title: 'Rename',
+        confirmLabel: 'Rename',
+      ),
+    );
+    if (name == null || !mounted) return;
+    if (name == file.name) return;
+    if (_files.any((other) => other.name == name)) {
+      _showMessage('"$name" is already open.');
+      return;
+    }
+    if (await _fileService.nameTaken(name)) {
+      if (!mounted) return;
+      _showMessage('"$name" already exists. Pick another name.');
+      return;
+    }
+    final path = file.path;
+    if (path == null) {
+      // Never saved: only the tab's name changes.
+      setState(() => file.name = name);
+      return;
+    }
+    final String renamed;
+    try {
+      renamed = await _fileService.rename(path: path, newName: name);
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Could not rename ${file.name}: $error');
+      return;
+    }
+    if (!mounted || !_files.contains(file)) return;
+    setState(() {
+      file.path = renamed;
+      file.name = name;
+    });
+    _showMessage('Renamed to $name');
     unawaited(_saveSession());
   }
 
@@ -271,6 +386,7 @@ class _EditorScreenState extends State<EditorScreen>
     String? path,
   }) {
     final file = EditorFile(name: name, content: content, path: path);
+    file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
     _attach(file);
     setState(() {
       _files.add(file);
@@ -572,6 +688,108 @@ class _EditorScreenState extends State<EditorScreen>
     );
   }
 
+  /// Tidies the buffer in place: indentation from the braces, no trailing
+  /// spaces, no runs of blank lines. The caret stays on the same line.
+  void _formatActiveFile() {
+    final file = _active;
+    if (file.readOnly) {
+      _showMessage('${file.name} is read only.');
+      return;
+    }
+    final before = file.content;
+    final after = DartFormatter.format(before);
+    if (after == before) {
+      _showMessage('Nothing to format.');
+      return;
+    }
+    final caretLine = _lineOfOffset(
+      before,
+      file.controller.selection.baseOffset,
+    );
+    final offset = _offsetOfLine(after, caretLine);
+    setState(() {
+      file.controller.value = TextEditingValue(
+        text: after,
+        selection: TextSelection.collapsed(offset: offset),
+      );
+    });
+    _showMessage('Formatted ${file.name}');
+  }
+
+  static int _lineOfOffset(String text, int offset) {
+    if (offset <= 0) return 0;
+    var line = 0;
+    for (var i = 0; i < offset && i < text.length; i++) {
+      if (text.codeUnitAt(i) == 0x0A) line++;
+    }
+    return line;
+  }
+
+  static int _offsetOfLine(String text, int line) {
+    var current = 0;
+    for (var i = 0; i < text.length; i++) {
+      if (current == line) return i;
+      if (text.codeUnitAt(i) == 0x0A) current++;
+    }
+    return text.length;
+  }
+
+  void _toggleReadOnly() {
+    final file = _active;
+    setState(() {
+      file.readOnly = !file.readOnly;
+    });
+    _showMessage(
+      file.readOnly
+          ? '${file.name} is read only now'
+          : '${file.name} can be edited again',
+    );
+  }
+
+  void _toggleWordWrap() {
+    unawaited(
+      _updateSettings(_settings.copyWith(wordWrap: !_settings.wordWrap)),
+    );
+  }
+
+  void _toggleMiniToolbar() {
+    unawaited(
+      _updateSettings(_settings.copyWith(miniToolbar: !_settings.miniToolbar)),
+    );
+  }
+
+  Future<void> _pickStyle() async {
+    final picked = await showDialog<DartHighlightTheme>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Code style'),
+        children: [
+          for (final theme in DartHighlightTheme.all)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, theme),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: theme.background,
+                      border: Border.all(color: theme.keyword),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(theme.name),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _updateSettings(_settings.copyWith(styleName: picked.name));
+  }
+
   void _moveCaret(int delta) {
     final controller = _active.controller;
     final text = controller.text;
@@ -691,10 +909,28 @@ class _EditorScreenState extends State<EditorScreen>
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// One row of the file menu. A ListTile would be 56dp each, and this menu
+  /// has fifteen entries; forty keeps the whole thing on one phone screen.
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label) {
+    return PopupMenuItem<String>(
+      value: value,
+      height: 40,
+      child: Row(
+        children: [
+          Icon(icon, size: 18),
+          const SizedBox(width: 12),
+          Text(label),
+        ],
+      ),
+    );
+  }
+
   void _onMenuSelected(String value) {
     switch (value) {
       case 'new':
-        _addFile();
+        unawaited(_newFileNamed());
+      case 'rename':
+        unawaited(_renameActiveFile());
       case 'open':
         unawaited(_showFiles());
       case 'open-saf':
@@ -707,6 +943,16 @@ class _EditorScreenState extends State<EditorScreen>
         unawaited(_reloadActiveFile());
       case 'share':
         unawaited(_exportActiveFile());
+      case 'format':
+        _formatActiveFile();
+      case 'word-wrap':
+        _toggleWordWrap();
+      case 'mini-toolbar':
+        _toggleMiniToolbar();
+      case 'read-only':
+        _toggleReadOnly();
+      case 'style':
+        unawaited(_pickStyle());
       case 'terminal':
         unawaited(_openTerminal());
       case 'close':
@@ -782,70 +1028,36 @@ class _EditorScreenState extends State<EditorScreen>
               icon: const Icon(Icons.menu),
               tooltip: 'File',
               onSelected: _onMenuSelected,
-              itemBuilder: (context) => const [
-                PopupMenuItem<String>(
-                  value: 'new',
-                  child: ListTile(
-                    leading: Icon(Icons.note_add_outlined),
-                    title: Text('New'),
-                  ),
+              itemBuilder: (context) => [
+                _menuItem('new', Icons.note_add_outlined, 'New…'),
+                _menuItem('open', Icons.folder_outlined, 'Open'),
+                _menuItem('open-saf', Icons.folder_open, 'Open (SAF)'),
+                _menuItem('save', Icons.save_outlined, 'Save'),
+                _menuItem('save-as', Icons.save_as_outlined, 'Save As…'),
+                _menuItem('rename', Icons.drive_file_rename_outline, 'Rename…'),
+                _menuItem('reload', Icons.refresh, 'Reload'),
+                _menuItem('share', Icons.ios_share, 'Share'),
+                _menuItem('format', Icons.format_align_left, 'Format'),
+                _menuItem(
+                  'word-wrap',
+                  Icons.wrap_text,
+                  _settings.wordWrap ? 'Word wrap: on' : 'Word wrap: off',
                 ),
-                PopupMenuItem<String>(
-                  value: 'open',
-                  child: ListTile(
-                    leading: Icon(Icons.folder_outlined),
-                    title: Text('Open'),
-                  ),
+                _menuItem(
+                  'mini-toolbar',
+                  Icons.vertical_distribute,
+                  _settings.miniToolbar
+                      ? 'Mini toolbar: on'
+                      : 'Mini toolbar: off',
                 ),
-                PopupMenuItem<String>(
-                  value: 'open-saf',
-                  child: ListTile(
-                    leading: Icon(Icons.folder_open),
-                    title: Text('Open (SAF)'),
-                  ),
+                _menuItem(
+                  'read-only',
+                  _active.readOnly ? Icons.lock : Icons.lock_open,
+                  _active.readOnly ? 'Read only: on' : 'Read only: off',
                 ),
-                PopupMenuItem<String>(
-                  value: 'save',
-                  child: ListTile(
-                    leading: Icon(Icons.save_outlined),
-                    title: Text('Save'),
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'save-as',
-                  child: ListTile(
-                    leading: Icon(Icons.save_as_outlined),
-                    title: Text('Save As'),
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'reload',
-                  child: ListTile(
-                    leading: Icon(Icons.refresh),
-                    title: Text('Reload'),
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'share',
-                  child: ListTile(
-                    leading: Icon(Icons.ios_share),
-                    title: Text('Share'),
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'terminal',
-                  child: ListTile(
-                    leading: Icon(Icons.terminal),
-                    title: Text('Terminal'),
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'close',
-                  child: ListTile(
-                    leading: Icon(Icons.tab_unselected),
-                    title: Text('Close'),
-                  ),
-                ),
+                _menuItem('style', Icons.palette_outlined, 'Code style'),
+                _menuItem('terminal', Icons.terminal, 'Terminal'),
+                _menuItem('close', Icons.tab_unselected, 'Close'),
               ],
             ),
           ],
@@ -861,6 +1073,18 @@ class _EditorScreenState extends State<EditorScreen>
               },
               onClose: _closeFile,
               onAdd: _addFile,
+              trailing: Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _active.controller,
+                  builder: (context, value, _) => Text(
+                    caretPositionLabel(value),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
             ),
             Expanded(
               child: KeyedSubtree(
@@ -869,23 +1093,27 @@ class _EditorScreenState extends State<EditorScreen>
                   controller: _active.controller,
                   focusNode: _editorFocus,
                   undoController: _active.undoHistory,
+                  wordWrap: _settings.wordWrap,
+                  readOnly: _active.readOnly,
                 ),
               ),
             ),
             if (_searchOpen) _buildSearchBar(context),
-            EditorToolbar(
-              controller: _active.controller,
-              undoHistory: _active.undoHistory,
-              onUndo: () => _active.undoHistory.undo(),
-              onRedo: () => _active.undoHistory.redo(),
-              onFind: _openSearch,
-              onCaretLeft: () => _moveCaret(-1),
-              onCaretRight: () => _moveCaret(1),
-              onSave: _saveActiveFile,
-              onRun: _runActiveFile,
-              onCloseTab: () => _closeFile(_activeIndex),
-            ),
-            SymbolBar(onInsert: _insertSymbol),
+            if (!_settings.miniToolbar) ...[
+              EditorToolbar(
+                controller: _active.controller,
+                undoHistory: _active.undoHistory,
+                onUndo: () => _active.undoHistory.undo(),
+                onRedo: () => _active.undoHistory.redo(),
+                onFind: _openSearch,
+                onCaretLeft: () => _moveCaret(-1),
+                onCaretRight: () => _moveCaret(1),
+                onSave: _saveActiveFile,
+                onRun: _runActiveFile,
+                onCloseTab: () => _closeFile(_activeIndex),
+              ),
+              SymbolBar(onInsert: _insertSymbol),
+            ],
           ],
         ),
       ),
@@ -895,9 +1123,15 @@ class _EditorScreenState extends State<EditorScreen>
 
 /// Asks for the name a copy is saved under.
 class _FileNameDialog extends StatefulWidget {
-  const _FileNameDialog({required this.initialName});
+  const _FileNameDialog({
+    required this.initialName,
+    this.title = 'Save as',
+    this.confirmLabel = 'Save',
+  });
 
   final String initialName;
+  final String title;
+  final String confirmLabel;
 
   @override
   State<_FileNameDialog> createState() => _FileNameDialogState();
@@ -917,7 +1151,7 @@ class _FileNameDialogState extends State<_FileNameDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Save as'),
+      title: Text(widget.title),
       content: TextField(
         controller: _controller,
         autofocus: true,
@@ -933,7 +1167,7 @@ class _FileNameDialogState extends State<_FileNameDialog> {
             final text = _controller.text.trim();
             Navigator.pop(context, text.isEmpty ? null : text);
           },
-          child: const Text('Save'),
+          child: Text(widget.confirmLabel),
         ),
       ],
     );

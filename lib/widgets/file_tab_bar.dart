@@ -10,6 +10,7 @@ class FileTabBar extends StatelessWidget {
     required this.onSelect,
     required this.onClose,
     required this.onAdd,
+    this.trailing,
   });
 
   final List<EditorFile> files;
@@ -17,6 +18,10 @@ class FileTabBar extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final ValueChanged<int> onClose;
   final VoidCallback onAdd;
+
+  /// Shown to the right of the tabs, before the add button: the caret's
+  /// position lives here so the toolbar has the whole width for its buttons.
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -76,6 +81,7 @@ class FileTabBar extends StatelessWidget {
               },
             ),
           ),
+          if (trailing != null) trailing!,
           IconButton(
             icon: const Icon(Icons.add),
             tooltip: 'New file',

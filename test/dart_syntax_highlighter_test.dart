@@ -30,10 +30,16 @@ final b = r'say "hi"';
 
     final spans = tokens(highlighter.build(code));
 
-    expect(textOf(highlighter.build(code)), code,
-        reason: 'the tokenizer must never drop or duplicate text');
-    expect(hasToken(spans, 'r"it\'s here"', theme.string), isTrue,
-        reason: 'the whole raw string is one token, coloured as a string');
+    expect(
+      textOf(highlighter.build(code)),
+      code,
+      reason: 'the tokenizer must never drop or duplicate text',
+    );
+    expect(
+      hasToken(spans, 'r"it\'s here"', theme.string),
+      isTrue,
+      reason: 'the whole raw string is one token, coloured as a string',
+    );
     expect(hasToken(spans, 'r\'say "hi"\'', theme.string), isTrue);
   });
 
@@ -48,8 +54,11 @@ final b = r'say "hi"';
     for (final raw in rawStrings) {
       final code = 'final x = $raw;';
       expect(textOf(highlighter.build(code)), code);
-      expect(hasToken(tokens(highlighter.build(code)), raw, theme.string), isTrue,
-          reason: '$raw should be one string token');
+      expect(
+        hasToken(tokens(highlighter.build(code)), raw, theme.string),
+        isTrue,
+        reason: '$raw should be one string token',
+      );
     }
   });
 

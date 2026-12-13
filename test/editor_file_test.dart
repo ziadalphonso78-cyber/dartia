@@ -17,8 +17,11 @@ void main() {
 
     file.controller.selection = const TextSelection.collapsed(offset: 5);
 
-    expect(file.isDirty.value, isFalse,
-        reason: 'selection changes are not edits');
+    expect(
+      file.isDirty.value,
+      isFalse,
+      reason: 'selection changes are not edits',
+    );
   });
 
   test('moving the cursor after a save does not bring the dot back', () {

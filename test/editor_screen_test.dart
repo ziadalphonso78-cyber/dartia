@@ -2,11 +2,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dart_code_editor/screens/editor_screen.dart';
 import 'package:dart_code_editor/services/dart_runner.dart';
+import 'package:dart_code_editor/services/editor_settings.dart';
 import 'package:dart_code_editor/services/export_service.dart';
 import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
+import 'package:dart_code_editor/services/dart_code_controller.dart';
+import 'package:dart_code_editor/widgets/code_editor_field.dart';
 import 'package:dart_code_editor/widgets/editor_toolbar.dart';
 import 'package:dart_code_editor/widgets/file_tab_bar.dart';
+import 'package:dart_code_editor/widgets/symbol_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -83,6 +87,19 @@ class _RecordingUndoHistory extends UndoHistoryController {
   }
 }
 
+/// Settings that stay in memory, so a test never writes to app storage.
+class _FakeSettingsStore extends SettingsStore {
+  EditorSettings settings = const EditorSettings();
+
+  @override
+  Future<EditorSettings> load() async => settings;
+
+  @override
+  Future<void> save(EditorSettings next) async {
+    settings = next;
+  }
+}
+
 class _FakeSessionStore extends SessionStore {
   _FakeSessionStore({this.session});
 
@@ -120,7 +137,13 @@ Future<void> pumpEditor(
   SessionStore? sessionStore,
   ExportService? exportService,
   DartRunner? dartRunner,
+  SettingsStore? settingsStore,
 }) async {
+  // A phone-sized window: the editor, the toolbar, the symbol row and a
+  // fifteen-item menu do not fit in the default 800x600 test surface.
+  tester.view.physicalSize = const Size(1080, 2340);
+  tester.view.devicePixelRatio = 3;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
       home: EditorScreen(
@@ -128,6 +151,7 @@ Future<void> pumpEditor(
         sessionStore: sessionStore,
         exportService: exportService ?? const ExportService(),
         dartRunner: dartRunner,
+        settingsStore: settingsStore ?? _FakeSettingsStore(),
       ),
     ),
   );
@@ -150,11 +174,15 @@ String activeName(WidgetTester tester) {
 
 /// Sends the Android back button, the same platform message the framework
 /// handles for the system back gesture.
-/// Opens the file menu and taps one of its items.
+/// Opens the file menu and taps one of its items, scrolling the menu when the
+/// item is below the fold.
 Future<void> tapMenu(WidgetTester tester, String item) async {
   await tester.tap(find.byTooltip('File'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(item).last);
+  final target = find.text(item).last;
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  await tester.tap(target);
   await tester.pumpAndSettle();
 }
 
@@ -355,7 +383,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'void main() { print(1); }');
     await tester.pump();
-    await tapMenu(tester, 'Save As');
+    await tapMenu(tester, 'Save As…');
 
     expect(find.text('Save as'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'copy.dart');
@@ -724,5 +752,86 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(sent, 'void main() { print(7); }');
+  });
+
+  testWidgets('word wrap can be turned on and stays off by default', (
+    tester,
+  ) async {
+    final settings = _FakeSettingsStore();
+    await pumpEditor(tester, _FakeFileService(), settingsStore: settings);
+
+    expect(
+      tester.widget<CodeEditorField>(find.byType(CodeEditorField)).wordWrap,
+      isFalse,
+    );
+
+    await tapMenu(tester, 'Word wrap: off');
+
+    expect(
+      tester.widget<CodeEditorField>(find.byType(CodeEditorField)).wordWrap,
+      isTrue,
+    );
+    expect(
+      settings.settings.wordWrap,
+      isTrue,
+      reason: 'the choice is remembered for next time',
+    );
+  });
+
+  testWidgets('the mini toolbar hides the bottom bars', (tester) async {
+    final settings = _FakeSettingsStore();
+    await pumpEditor(tester, _FakeFileService(), settingsStore: settings);
+
+    expect(find.byType(EditorToolbar), findsOneWidget);
+    expect(find.byType(SymbolBar), findsOneWidget);
+
+    await tapMenu(tester, 'Mini toolbar: off');
+
+    expect(find.byType(EditorToolbar), findsNothing);
+    expect(find.byType(SymbolBar), findsNothing);
+    expect(settings.settings.miniToolbar, isTrue);
+  });
+
+  testWidgets('read only stops the buffer from being edited', (tester) async {
+    await pumpEditor(tester, _FakeFileService());
+
+    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+
+    await tapMenu(tester, 'Read only: off');
+
+    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
+  });
+
+  testWidgets('format reindents the buffer', (tester) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(
+      find.byType(TextField),
+      'void main() {\nprint(1);\n}\n',
+    );
+    await tester.pump();
+
+    await tapMenu(tester, 'Format');
+
+    final controller = tester
+        .widget<TextField>(find.byType(TextField))
+        .controller!;
+    expect(controller.text, 'void main() {\n  print(1);\n}\n');
+  });
+
+  testWidgets('the code style can be switched and is remembered', (
+    tester,
+  ) async {
+    final settings = _FakeSettingsStore();
+    await pumpEditor(tester, _FakeFileService(), settingsStore: settings);
+
+    await tapMenu(tester, 'Code style');
+    expect(find.text('Light'), findsOneWidget);
+    await tester.tap(find.text('Light'));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    final controller = field.controller! as DartCodeController;
+    expect(controller.theme.name, 'Light');
+    expect(settings.settings.styleName, 'Light');
   });
 }

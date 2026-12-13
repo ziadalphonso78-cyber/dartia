@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 class _FakeFileService extends FileService {
   _FakeFileService({Map<String, String>? stored})
-      : stored = stored ?? <String, String>{};
+    : stored = stored ?? <String, String>{};
 
   final Map<String, String> stored;
   OpenedFile? pickResult;
@@ -62,38 +62,38 @@ class _FakeExportService extends ExportService {
 void main() {
   late FilesScreenResult? result;
 
-  Future<void> pushFiles(
-    WidgetTester tester,
-    FilesScreen screen,
-  ) async {
+  Future<void> pushFiles(WidgetTester tester, FilesScreen screen) async {
     result = null;
-    await tester.pumpWidget(MaterialApp(
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: ElevatedButton(
-              onPressed: () async {
-                result = await Navigator.of(context).push<FilesScreenResult>(
-                  MaterialPageRoute<FilesScreenResult>(
-                    builder: (context) => screen,
-                  ),
-                );
-              },
-              child: const Text('open files'),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  result = await Navigator.of(context).push<FilesScreenResult>(
+                    MaterialPageRoute<FilesScreenResult>(
+                      builder: (context) => screen,
+                    ),
+                  );
+                },
+                child: const Text('open files'),
+              ),
             ),
           ),
         ),
       ),
-    ));
+    );
     await tester.tap(find.text('open files'));
     await tester.pumpAndSettle();
   }
 
-  testWidgets('lists the files the app owns, with size and date',
-      (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/notes.dart': 'void main() {}\n',
-    });
+  testWidgets('lists the files the app owns, with size and date', (
+    tester,
+  ) async {
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/notes.dart': 'void main() {}\n'},
+    );
 
     await pushFiles(tester, FilesScreen(fileService: service));
 
@@ -109,9 +109,9 @@ void main() {
   });
 
   testWidgets('tapping a file hands it back to the editor', (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/old.dart': 'void main() {}\n// kept\n',
-    });
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/old.dart': 'void main() {}\n// kept\n'},
+    );
 
     await pushFiles(tester, FilesScreen(fileService: service));
     await tester.tap(find.text('old.dart'));
@@ -123,11 +123,12 @@ void main() {
     expect(opened.content, 'void main() {}\n// kept\n');
   });
 
-  testWidgets('New file returns a name that is not already taken',
-      (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/untitled1.dart': 'void main() {}\n',
-    });
+  testWidgets('New file returns a name that is not already taken', (
+    tester,
+  ) async {
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/untitled1.dart': 'void main() {}\n'},
+    );
 
     await pushFiles(tester, FilesScreen(fileService: service));
     await tester.tap(find.text('New file'));
@@ -137,8 +138,9 @@ void main() {
     expect((result as CreateNewFile).name, 'untitled2.dart');
   });
 
-  testWidgets('Open from device hands back whatever was picked',
-      (tester) async {
+  testWidgets('Open from device hands back whatever was picked', (
+    tester,
+  ) async {
     final service = _FakeFileService()
       ..pickResult = OpenedFile(
         name: 'picked.dart',
@@ -155,9 +157,9 @@ void main() {
   });
 
   testWidgets('deleting asks first, then removes the file', (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/old.dart': 'void main() {}\n',
-    });
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/old.dart': 'void main() {}\n'},
+    );
 
     await pushFiles(tester, FilesScreen(fileService: service));
     await tester.tap(find.byTooltip('File actions'));
@@ -177,9 +179,9 @@ void main() {
   });
 
   testWidgets('cancelling a delete keeps the file', (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/old.dart': 'void main() {}\n',
-    });
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/old.dart': 'void main() {}\n'},
+    );
 
     await pushFiles(tester, FilesScreen(fileService: service));
     await tester.tap(find.byTooltip('File actions'));
@@ -193,11 +195,12 @@ void main() {
     expect(find.text('old.dart'), findsOneWidget);
   });
 
-  testWidgets('sharing from the list hands the file to the share sheet',
-      (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/old.dart': 'void main() {}\n',
-    });
+  testWidgets('sharing from the list hands the file to the share sheet', (
+    tester,
+  ) async {
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/old.dart': 'void main() {}\n'},
+    );
     final exporter = _FakeExportService();
 
     await pushFiles(

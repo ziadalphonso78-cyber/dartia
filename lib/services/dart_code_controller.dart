@@ -6,10 +6,12 @@ import 'dart_syntax_highlighter.dart';
 /// of plain text. Works with the standard [TextField]/[EditableText] via
 /// the [buildTextSpan] override, so no extra rendering layer is needed.
 class DartCodeController extends TextEditingController {
-  DartCodeController({super.text, this.theme = DartHighlightTheme.dark})
-    : _highlighter = DartSyntaxHighlighter(theme);
+  DartCodeController({
+    super.text,
+    DartHighlightTheme theme = DartHighlightTheme.dark,
+  }) : _highlighter = DartSyntaxHighlighter(theme);
 
-  final DartHighlightTheme theme;
+  DartHighlightTheme get theme => _highlighter.theme;
   final DartSyntaxHighlighter _highlighter;
 
   @override
@@ -24,6 +26,12 @@ class DartCodeController extends TextEditingController {
     final highlighted = _highlighter.build(text);
     if (style == null) return highlighted;
     return TextSpan(style: style, children: [highlighted]);
+  }
+
+  /// Switches the palette without losing the text or the caret.
+  void setTheme(DartHighlightTheme next) {
+    _highlighter.theme = next;
+    notifyListeners();
   }
 
   /// Inserts [snippet] at the current cursor position, replacing any

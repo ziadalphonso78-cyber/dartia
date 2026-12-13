@@ -28,6 +28,10 @@ class EditorFile {
   /// back does not throw the history away.
   final UndoHistoryController undoHistory = UndoHistoryController();
 
+  /// When true the buffer cannot be edited by accident: the field refuses
+  /// input, and the toolbar says so.
+  bool readOnly = false;
+
   /// Whether the text differs from what was last saved or loaded.
   final ValueNotifier<bool> isDirty = ValueNotifier(false);
 
