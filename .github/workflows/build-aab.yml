@@ -181,10 +181,26 @@ jobs:
           ls -l "$AAB_ASSET" "$APK_ASSET"
           echo "publishing $AAB_ASSET and $APK_ASSET as release $TAG"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
+          cat > /tmp/release-notes.md <<NOTES
+          Dartia $VERSION, signed with the Dartia upload key.
+
+          What is new in 0.2.0:
+
+          - A files screen listing the copies the app owns, so work from an earlier session is reachable.
+          - The editor reopens the tabs that were open, at the caret they were left at.
+          - Picking the same file again opens your copy instead of importing a second one.
+          - Share hands the file to another app.
+          - The code field no longer autocorrects, suggests words, or replaces quotes and dashes.
+          - Run sends the file to onlinecompiler.io (Dart 3.13) and shows the output, the errors and the exit code.
+
+          Signing certificate SHA-256: 63:FF:4B:E0:7A:8B:8B:3C:DA:2E:D4:EF:7C:9A:E4:E2:4C:45:F8:FC:16:F1:CB:0B:1E:35:0E:FC:34:1D:5F:52
+
+          package com.vecobytex.dartia, versionName $VERSION. dartia-$VERSION.apk installs on a phone; dartia-$VERSION.aab is the Google Play upload bundle.
+          NOTES
             gh release create "$TAG" \
               --target "$GITHUB_SHA" \
               --title "Dartia $VERSION" \
-              --notes "Dartia $VERSION, signed with the Dartia upload key. Signing certificate SHA-256: 63:FF:4B:E0:7A:8B:8B:3C:DA:2E:D4:EF:7C:9A:E4:E2:4C:45:F8:FC:16:F1:CB:0B:1E:35:0E:FC:34:1D:5F:52. package com.vecobytex.dartia, versionCode 1, versionName $VERSION. dartia-$VERSION.apk installs on a phone; dartia-$VERSION.aab is the Google Play upload bundle."
+              --notes-file /tmp/release-notes.md
           fi
           # Remove any asset of these names from an earlier run, and the earlier
           # app-release.aab upload, so the release lists exactly one of each.
