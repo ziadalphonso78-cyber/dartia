@@ -123,6 +123,24 @@ class EditorFile {
     _onChanged();
   }
 
+  /// The file's text with every folded block put back, without touching the
+  /// buffer.
+  ///
+  /// A folded tab holds a marker where a block's text should be, so anything
+  /// that reads the file as code (a run, a check) asks for this rather than
+  /// [content]; otherwise the marker is read as if the user had typed it.
+  String get unfoldedContent {
+    if (folds.isEmpty) return controller.text;
+    var text = controller.text;
+    final ordered = List<Fold>.of(folds)
+      ..sort((a, b) => b.start.compareTo(a.start));
+    for (final fold in ordered) {
+      if (fold.end > text.length) continue;
+      text = text.replaceRange(fold.start, fold.end, fold.hidden);
+    }
+    return text;
+  }
+
   /// The text in the buffer.
   String get content => controller.text;
 

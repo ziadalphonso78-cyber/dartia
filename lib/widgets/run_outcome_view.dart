@@ -200,20 +200,30 @@ class RunOutcomeView extends StatelessWidget {
 /// The one line under a run: the exit code, the service, and a warning when
 /// the output was cut off.
 class RunOutcomeFooter extends StatelessWidget {
-  const RunOutcomeFooter({super.key, required this.outcome});
+  const RunOutcomeFooter({super.key, required this.outcome, this.sources});
 
   final RunOutcome? outcome;
+
+  /// What was sent, e.g. `2 files · 31 lines`, when more than one file went.
+  final String? sources;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final outcome = this.outcome;
+    final sources = this.sources;
     if (outcome is RunFinished) {
       final result = outcome.result;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (sources != null)
+            Text(
+              sources,
+              style: theme.textTheme.bodySmall,
+              overflow: TextOverflow.ellipsis,
+            ),
           Text(
             'exit ${result.exitCode ?? '—'} · Dart 3.13 on onlinecompiler.io',
             style: theme.textTheme.bodySmall,
@@ -225,6 +235,16 @@ class RunOutcomeFooter extends StatelessWidget {
                 color: theme.colorScheme.error,
               ),
             ),
+        ],
+      );
+    }
+    if (sources != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(sources, style: theme.textTheme.bodySmall),
+          Text('Runs on onlinecompiler.io', style: theme.textTheme.bodySmall),
         ],
       );
     }

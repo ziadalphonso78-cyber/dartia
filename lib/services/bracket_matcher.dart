@@ -1,60 +1,24 @@
 /// Finds the bracket that belongs to the one at the caret.
 ///
 /// The scan is deliberately small: it walks the text once, skipping string
-/// literals and comments so a `{` inside a string does not count, and returns
-/// the offsets of the brackets that are real code. Matching is then a depth
-/// walk over that list, which is what an editor needs to paint the pair.
+/// literals and comments so a `{` inside a string does not count. Matching is
+/// then a depth walk over that list, which is what an editor needs to paint the
+/// pair.
 library;
+
+import 'dart_source_scan.dart' as scan;
 
 const _openers = '{[(';
 const _closers = '}])';
 
 /// The offset of every bracket in [text] that is code, not text in a string or
 /// a comment.
-List<int> codeBracketOffsets(String text) {
-  final offsets = <int>[];
-  var i = 0;
-  while (i < text.length) {
-    final ch = text[i];
-    // Line comment: to the end of the line.
-    if (ch == '/' && i + 1 < text.length && text[i + 1] == '/') {
-      final end = text.indexOf('\n', i);
-      i = end == -1 ? text.length : end + 1;
-      continue;
-    }
-    // Block comment: to the closing marker.
-    if (ch == '/' && i + 1 < text.length && text[i + 1] == '*') {
-      final end = text.indexOf('*/', i + 2);
-      i = end == -1 ? text.length : end + 2;
-      continue;
-    }
-    // Triple-quoted strings, then single-quoted ones.
-    if (ch == "'" || ch == '"') {
-      final triple = text.startsWith('$ch$ch$ch', i);
-      final delimiter = triple ? '$ch$ch$ch' : ch;
-      var j = i + delimiter.length;
-      while (j < text.length) {
-        if (text[j] == r'\') {
-          j += 2;
-          continue;
-        }
-        if (text.startsWith(delimiter, j)) {
-          j += delimiter.length;
-          break;
-        }
-        if (!triple && text[j] == '\n') break;
-        j++;
-      }
-      i = j;
-      continue;
-    }
-    if (_openers.contains(ch) || _closers.contains(ch)) {
-      offsets.add(i);
-    }
-    i++;
-  }
-  return offsets;
-}
+///
+/// The scan itself lives in `dart_source_scan.dart`, next to the mask the
+/// bundler and the linter use: the editor, the run and the checks all need the
+/// same answer to "is this character code", so there is one place that knows
+/// how to skip a string, a raw string and a block comment.
+List<int> codeBracketOffsets(String text) => scan.codeBracketOffsets(text);
 
 /// The two offsets to paint: the bracket at (or just before) [caret] and its
 /// partner. Empty when the caret is not on a bracket or nothing matches.

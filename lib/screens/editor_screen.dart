@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../lint/lint_engine.dart';
+import '../lint/lint_finding.dart';
+import '../lint/lint_project.dart';
 import '../models/editor_file.dart';
 import '../services/bracket_matcher.dart';
 import '../services/dart_formatter.dart';
@@ -13,11 +16,14 @@ import '../services/dart_syntax_highlighter.dart';
 import '../services/editor_settings.dart';
 import '../services/export_service.dart';
 import '../services/file_service.dart';
+import '../services/project_bundler.dart';
+import '../services/project_source.dart';
 import '../services/saf_service.dart';
 import '../services/session_store.dart';
 import '../widgets/code_editor_field.dart';
 import '../widgets/editor_toolbar.dart';
 import '../widgets/file_tab_bar.dart';
+import '../widgets/lint_panel.dart';
 import '../widgets/run_sheet.dart';
 import '../widgets/symbol_bar.dart';
 import 'files_screen.dart';
@@ -107,6 +113,14 @@ class _EditorScreenState extends State<EditorScreen>
   bool _autosaveInProgress = false;
   Timer? _sessionSaveTimer;
 
+  /// The last check of the project, and the timer that schedules the next one.
+  ///
+  /// Checking waits for typing to stop, so a keystroke does not start a check
+  /// the next keystroke makes stale.
+  LintReport? _lint;
+  Timer? _lintTimer;
+  int _lintGeneration = 0;
+
   EditorFile get _active => _files[_activeIndex];
 
   @override
@@ -117,12 +131,14 @@ class _EditorScreenState extends State<EditorScreen>
     _searchField.addListener(_runSearch);
     unawaited(_loadSettings());
     unawaited(_restoreSession());
+    _scheduleLint();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _sessionSaveTimer?.cancel();
+    _lintTimer?.cancel();
     _searchField.dispose();
     _replaceField.dispose();
     _editorFocus.dispose();
@@ -139,11 +155,13 @@ class _EditorScreenState extends State<EditorScreen>
   void _attach(EditorFile file) {
     file.isDirty.addListener(_syncDirty);
     file.controller.addListener(_scheduleSessionSave);
+    file.controller.addListener(_scheduleLint);
   }
 
   void _detach(EditorFile file) {
     file.isDirty.removeListener(_syncDirty);
     file.controller.removeListener(_scheduleSessionSave);
+    file.controller.removeListener(_scheduleLint);
   }
 
   @override
@@ -473,6 +491,7 @@ class _EditorScreenState extends State<EditorScreen>
     });
     _syncDirty();
     unawaited(_saveSession());
+    _scheduleLint();
   }
 
   Future<void> _closeFile(int index) async {
@@ -1082,15 +1101,196 @@ class _EditorScreenState extends State<EditorScreen>
     // What runs must be what is in the file, not a folded view of it.
     _unfoldAll();
     final file = _active;
+    // Read the buffer now: the tab may be closed while the project's files are
+    // being read from disk.
+    final name = file.name;
+    final code = file.content;
+    final project = await _loadProject(
+      entryName: name,
+      entryContent: code,
+    );
+    if (!mounted) return;
+    final bundle = bundleProject(project);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (context) => RunSheet(
-        fileName: file.name,
-        code: file.content,
+        fileName: name,
+        code: code,
+        bundle: bundle,
         runner: _dartRunner,
       ),
+    );
+  }
+
+  /// The project a run sends: the open file plus every file it reaches through
+  /// a relative import, with the open buffers winning over the copies on disk.
+  Future<ProjectSource> _loadProject({
+    required String entryName,
+    required String entryContent,
+  }) {
+    return loadProject(
+      entryName: entryName,
+      entryContent: entryContent,
+      readFile: (name) async {
+        for (final open in _files) {
+          if (open.name == name) return open.unfoldedContent;
+        }
+        final path = await _storedPathNamed(name);
+        if (path == null) return null;
+        return _fileService.readFile(path);
+      },
+    );
+  }
+
+  /// The path of the app's own copy of a file, by name.
+  Future<String?> _storedPathNamed(String name) async {
+    try {
+      for (final stored in await _fileService.listFiles()) {
+        if (stored.name == name) return stored.path;
+      }
+    } on Object {
+      return null;
+    }
+    return null;
+  }
+
+  /// Checks the project a moment after typing stops.
+  void _scheduleLint() {
+    _lintTimer?.cancel();
+    _lintTimer = Timer(const Duration(milliseconds: 700), () {
+      unawaited(_refreshLint());
+    });
+  }
+
+  /// Runs every rule over the project the open file belongs to.
+  ///
+  /// The check covers the files a run would send, not just the open tab: a name
+  /// declared twice, or an import that points nowhere, is only visible across
+  /// files.
+  Future<LintReport> _refreshLint() async {
+    final generation = ++_lintGeneration;
+    final file = _active;
+    final project = await _loadProject(
+      entryName: file.name,
+      entryContent: file.unfoldedContent,
+    );
+    final report = lintProject(
+      LintProject(
+        entryName: project.entryName,
+        files: {
+          for (final entry in project.files.values)
+            entry.name: LintFile(name: entry.name, content: entry.content),
+        },
+      ),
+    );
+    if (mounted && generation == _lintGeneration) {
+      setState(() {
+        _lint = report;
+      });
+    }
+    return report;
+  }
+
+  Future<void> _showProblems() async {
+    final report = await _refreshLint();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => LintPanel(
+        report: report,
+        onOpen: (finding) {
+          Navigator.of(sheetContext).pop();
+          unawaited(_openFinding(finding));
+        },
+      ),
+    );
+  }
+
+  /// Opens the file a finding is in and puts the caret on its line.
+  Future<void> _openFinding(LintFinding finding) async {
+    var index = _files.indexWhere((file) => file.name == finding.fileName);
+    if (index < 0) {
+      final path = await _storedPathNamed(finding.fileName);
+      if (path == null) {
+        if (!mounted) return;
+        _showMessage('${finding.fileName} is not open and has no saved copy.');
+        return;
+      }
+      final String content;
+      try {
+        content = await _fileService.readFile(path);
+      } on Object catch (error) {
+        if (!mounted) return;
+        _showMessage('Could not open ${finding.fileName}: $error');
+        return;
+      }
+      if (!mounted) return;
+      _openAsTab(name: finding.fileName, content: content, path: path);
+      index = _files.indexWhere((file) => file.name == finding.fileName);
+      if (index < 0) return;
+    }
+    final file = _files[index];
+    if (file.hasFolds) file.unfold();
+    if (!mounted) return;
+    setState(() {
+      _activeIndex = index;
+    });
+    final lines = file.controller.text.split('\n');
+    var offset = 0;
+    for (var i = 0; i < finding.line - 1 && i < lines.length; i++) {
+      offset += lines[i].length + 1;
+    }
+    final lineLength = finding.line - 1 < lines.length
+        ? lines[finding.line - 1].length
+        : 0;
+    final column = (finding.column - 1).clamp(0, lineLength).toInt();
+    file.controller.selection = TextSelection.collapsed(
+      offset: offset + column,
+    );
+    _editorFocus.requestFocus();
+  }
+
+  /// The problems button, carrying how many there are.
+  Widget _problemsButton(BuildContext context) {
+    final theme = Theme.of(context);
+    final report = _lint;
+    final errors = report?.errorCount ?? 0;
+    final warnings = report?.warningCount ?? 0;
+    final count = errors + warnings;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.rule),
+          tooltip: 'Problems',
+          onPressed: () => unawaited(_showProblems()),
+        ),
+        if (count > 0)
+          Positioned(
+            right: 6,
+            top: 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: errors > 0
+                    ? theme.colorScheme.error
+                    : theme.colorScheme.tertiary,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '$count',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onPrimary,
+                  fontSize: 9,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1406,6 +1606,8 @@ class _EditorScreenState extends State<EditorScreen>
         _formatActiveFile();
       case 'snippets':
         unawaited(_showSnippets());
+      case 'problems':
+        unawaited(_showProblems());
       case 'fold':
         if (_active.hasFolds) {
           _unfoldAll();
@@ -1596,6 +1798,7 @@ class _EditorScreenState extends State<EditorScreen>
         appBar: AppBar(
           title: const Text('Dartia'),
           actions: [
+            _problemsButton(context),
             PopupMenuButton<String>(
               icon: const Icon(Icons.menu),
               tooltip: 'File',
@@ -1625,6 +1828,7 @@ class _EditorScreenState extends State<EditorScreen>
                 _menuItem('share', Icons.ios_share, 'Share'),
                 _menuItem('format', Icons.format_align_left, 'Format'),
                 _menuItem('snippets', Icons.notes, 'Snippets…'),
+                _menuItem('problems', Icons.rule, 'Problems…'),
                 _menuItem(
                   'fold',
                   Icons.unfold_less,
@@ -1665,6 +1869,7 @@ class _EditorScreenState extends State<EditorScreen>
                 _unfoldAll();
                 setState(() => _activeIndex = i);
                 if (_searchOpen) _runSearch();
+                _scheduleLint();
               },
               onClose: _closeFile,
               onAdd: _addFile,
