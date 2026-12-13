@@ -25,9 +25,7 @@ class MissingModuleRule extends LintRule {
     for (final edge in project.graph.of(file.name)) {
       if (!edge.isImportOrExport) continue;
       if (edge.gap != ModuleGap.notInProject) continue;
-      final what = edge.kind == DartDirectiveKind.export
-          ? 'Export'
-          : 'Import';
+      final what = edge.kind == DartDirectiveKind.export ? 'Export' : 'Import';
       final uses = edge.prefix == null
           ? const <int>[]
           : prefixUseLines(file, edge.prefix!);

@@ -125,6 +125,24 @@ class StorageAccess {
     );
   }
 
+  /// The entry at [path] inside [tree], walking down one folder at a time.
+  ///
+  /// A file read through a granted folder has no real path, so the only way to
+  /// write it back is by its document URI, and this is where that comes from.
+  Future<SafEntry?> entryFor(SafTree tree, String path) async {
+    var documentId = tree.documentId;
+    SafEntry? found;
+    for (final segment in path.split('/')) {
+      if (segment.isEmpty) continue;
+      final entries = await children(tree, documentId: documentId);
+      final matches = entries.where((entry) => entry.name == segment);
+      if (matches.isEmpty) return null;
+      found = matches.first;
+      documentId = found.documentId;
+    }
+    return found;
+  }
+
   /// [documentId] without the granted folder's id in front of it, or null when
   /// the document is not inside that folder.
   static String? _relativeTo(String rootDocumentId, String documentId) {

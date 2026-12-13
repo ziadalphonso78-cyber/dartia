@@ -35,12 +35,7 @@ List<LintFinding> compilerFindings(
     final isReport = _reportPrefix.hasMatch(text);
     if (entries.isEmpty || isReport) {
       entries.add(
-        _CompileEntry(
-          fileName: entryName,
-          line: 0,
-          column: 1,
-          text: text,
-        ),
+        _CompileEntry(fileName: entryName, line: 0, column: 1, text: text),
       );
       continue;
     }
@@ -102,7 +97,10 @@ LintSeverity _severityOf(String text) {
 /// The message without the `Error: ` the compiler puts in front of it, and
 /// without a second trailing sentence about the same thing.
 String _clean(String text) {
-  var message = text.replaceFirst(RegExp(r'^(Error|Warning|Info|Note):\s*'), '');
+  var message = text.replaceFirst(
+    RegExp(r'^(Error|Warning|Info|Note):\s*'),
+    '',
+  );
   message = message.trim();
   if (message.length > 400) message = '${message.substring(0, 400)}…';
   return message;

@@ -265,10 +265,7 @@ String _cycleKey(List<String> chain) {
   for (var i = 1; i < body.length; i++) {
     if (body[i].compareTo(body[start]) < 0) start = i;
   }
-  final rotated = <String>[
-    ...body.sublist(start),
-    ...body.sublist(0, start),
-  ];
+  final rotated = <String>[...body.sublist(start), ...body.sublist(0, start)];
   return rotated.join('>');
 }
 

@@ -35,6 +35,17 @@ class EditorFile {
   /// not a file the app owns.
   String? path;
 
+  /// The path this file has inside the project it was opened from, e.g.
+  /// `lib/app.dart`, or null when the tab was not opened from a project.
+  ///
+  /// It is what the project's imports are matched against, so an edit in this
+  /// tab is the edit the run uses.
+  String? projectPath;
+
+  /// True when [path] is a real file on the device, outside the app's own
+  /// folder: saving writes that file where it is.
+  bool externalPath = false;
+
   /// The `content://` URI of a document the user keeps outside the app, or
   /// null for the app's own files. When it is set, the document itself is the
   /// file: saving writes to it, and there is no copy in the app.

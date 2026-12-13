@@ -1166,7 +1166,10 @@ void main() {
     await settleRealWork(tester);
 
     expect(find.text('Files access'), findsWidgets);
-    expect(find.textContaining('Google Play does not grant it'), findsOneWidget);
+    expect(
+      find.textContaining('Google Play does not grant it'),
+      findsOneWidget,
+    );
     await capture(tester, '26-files-access.png');
   });
 
@@ -1175,12 +1178,11 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
 
-    const uri = 'content://com.android.externalstorage.documents/document/'
+    const uri =
+        'content://com.android.externalstorage.documents/document/'
         'primary%3Aprojects%2Fnotes%2Fmain.dart';
     final saf = ShotSafService(
-      {
-        uri: "import 'module.dart';\n\nvoid main() {\n  print(greet());\n}\n",
-      },
+      {uri: "import 'module.dart';\n\nvoid main() {\n  print(greet());\n}\n"},
       documentIds: const {uri: 'primary:projects/notes/main.dart'},
     );
     await seedScratchTab(tester, documents);
@@ -1225,7 +1227,8 @@ void main() {
       "String greet(String name) {\n  return 'Hello, \$name';\n}\n",
     );
 
-    const uri = 'content://com.android.externalstorage.documents/document/'
+    const uri =
+        'content://com.android.externalstorage.documents/document/'
         'primary%3Aprojects%2Fnotes%2Fmain.dart';
     final saf = ShotSafService(
       {uri: File(p.join(folder.path, 'main.dart')).readAsStringSync()},
@@ -1252,7 +1255,9 @@ void main() {
         EditorScreen(
           fileService: SyncFileService(documents),
           sessionStore: SyncSessionStore(documents),
-          settingsStore: FixedSettingsStore(const EditorSettings(wordWrap: true)),
+          settingsStore: FixedSettingsStore(
+            const EditorSettings(wordWrap: true),
+          ),
           safService: saf,
           storageAccess: StorageAccess(saf: saf),
           dartRunner: runner,
@@ -1285,7 +1290,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     const tree = SafTree(
-      uri: 'content://com.android.externalstorage.documents/tree/'
+      uri:
+          'content://com.android.externalstorage.documents/tree/'
           'primary%3Aprojects',
       documentId: 'primary:projects',
       name: 'projects',
@@ -1489,22 +1495,24 @@ void main() {
         'code.dart:${mergedLine + 1}:10: Error: Undefined name '
         "'undefinedName'.\n";
     final runner = DartRunner(
-      sender: (code, stdin) async => RunHttpResponse(
-        statusCode: 200,
-        body: jsonEncode(<String, Object?>{
-          'output': '',
-          'error': errorText,
-          'status': 'error',
-          'exit_code': 254,
-          'signal': null,
-          'truncated': false,
-          'time': '0.3',
-          'memory': '120000',
-          'total': '0.4',
-          'time_limit': 5,
-          'memory_limit': 512,
-        }),
-      ),
+      sender: (code, stdin) async {
+        return RunHttpResponse(
+          statusCode: 200,
+          body: jsonEncode(<String, Object?>{
+            'output': '',
+            'error': errorText,
+            'status': 'error',
+            'exit_code': 254,
+            'signal': null,
+            'truncated': false,
+            'time': '0.3',
+            'memory': '120000',
+            'total': '0.4',
+            'time_limit': 5,
+            'memory_limit': 512,
+          }),
+        );
+      },
     );
     await openFolderProject(tester, documents, <String, String>{
       'main.dart': mainCode,
@@ -1536,8 +1544,38 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    await capture(tester, '33-finding-opens-line.png');
     expect(find.text('module.dart'), findsWidgets);
-    expect(find.textContaining('read only'), findsWidgets);
+    expect(find.textContaining('read only'), findsNothing);
+
+    // The tab edits the project's own file: fix the error and save it where the
+    // file lives, then read the file back to prove the disk changed.
+    await tester.runAsync(() async {
+      await tester.enterText(
+        find.byType(TextField),
+        "String greet() {\n  return 'Hello, Ziad';\n}\n",
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Save'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+
+    final saved = File(
+      p.join(documents.path, 'projects', 'notes', 'module.dart'),
+    ).readAsStringSync();
+    expect(saved, contains('Hello, Ziad'));
+    expect(saved, isNot(contains('undefinedName')));
+    await capture(tester, '33-project-file-edited-and-saved.png');
+
+    // The run reads the edited tab, not the copy that was on disk when the tab
+    // was opened.
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Run'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
   });
 }

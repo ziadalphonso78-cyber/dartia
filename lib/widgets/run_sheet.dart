@@ -61,7 +61,8 @@ class _RunSheetState extends State<RunSheet> {
 
   /// What the sheet actually lists, so the footer's number and the list agree.
   int get _blockingCount =>
-      _moduleBlocking.length + _ProblemsView.mergeProblemsOf(_bundle, _moduleBlocking).length;
+      _moduleBlocking.length +
+      _ProblemsView.mergeProblemsOf(_bundle, _moduleBlocking).length;
 
   @override
   void initState() {
@@ -197,9 +198,8 @@ class _ProblemsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final mergeProblems = mergeProblemsOf(bundle, moduleFindings);
-    final notes = bundle?.problems
-            .where((problem) => !problem.blocksRun)
-            .toList() ??
+    final notes =
+        bundle?.problems.where((problem) => !problem.blocksRun).toList() ??
         const <BundleProblem>[];
     return ListView(
       padding: const EdgeInsets.only(right: 8, top: 12, bottom: 8),
@@ -261,12 +261,13 @@ class _ProblemsView extends StatelessWidget {
         .toList();
   }
 
-  static const Set<BundleProblemKind> _reportedByModuleRules = <BundleProblemKind>{
-    BundleProblemKind.missingFile,
-    BundleProblemKind.unsupportedPath,
-    BundleProblemKind.collision,
-    BundleProblemKind.readProblem,
-  };
+  static const Set<BundleProblemKind> _reportedByModuleRules =
+      <BundleProblemKind>{
+        BundleProblemKind.missingFile,
+        BundleProblemKind.unsupportedPath,
+        BundleProblemKind.collision,
+        BundleProblemKind.readProblem,
+      };
 }
 
 class _FindingRow extends StatelessWidget {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -533,10 +534,12 @@ class _EditorScreenState extends State<EditorScreen>
     required String content,
     String? path,
     String? uri,
-    bool readOnly = false,
+    String? projectPath,
+    bool externalPath = false,
   }) {
     final file = EditorFile(name: name, content: content, path: path, uri: uri);
-    file.readOnly = readOnly;
+    file.projectPath = projectPath;
+    file.externalPath = externalPath;
     file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
     _attach(file);
     setState(() {
@@ -877,6 +880,10 @@ class _EditorScreenState extends State<EditorScreen>
       await _saveToDocument(file);
       return;
     }
+    if (file.externalPath) {
+      await _saveToRealPath(file);
+      return;
+    }
     final content = file.content;
     final String path;
     try {
@@ -897,6 +904,36 @@ class _EditorScreenState extends State<EditorScreen>
     });
     _showMessage('Saved to $path');
     // The file has a path now, so it can be reopened on the next launch.
+    unawaited(_saveSession());
+  }
+
+  /// Writes the buffer over the real file it came from.
+  ///
+  /// A failed write leaves the tab exactly as it was, still marked as edited:
+  /// the text is the user's work, and losing it to a permission that was taken
+  /// away would be worse than a save that did not happen.
+  Future<void> _saveToRealPath(EditorFile file) async {
+    final path = file.path;
+    if (path == null) {
+      _showMessage('${file.name} has no path to save to.');
+      return;
+    }
+    final content = file.content;
+    try {
+      await File(path).writeAsString(content, flush: true);
+    } on FileSystemException catch (error) {
+      if (!mounted) return;
+      final reason = error.osError?.message ?? error.message;
+      _showMessage(
+        'Could not save $path: $reason. Your changes are still in the tab.',
+      );
+      return;
+    }
+    if (!mounted || !_files.contains(file)) return;
+    setState(() {
+      file.markSaved(content);
+    });
+    _showMessage('Saved $path');
     unawaited(_saveSession());
   }
 
@@ -1223,8 +1260,18 @@ class _EditorScreenState extends State<EditorScreen>
       );
     }
 
+    // An open tab is the text the user is looking at, so it wins over the copy
+    // on disk, whichever way the file is reached.
+    Future<String?> readWithOpenTabs(String path) async {
+      for (final open in _files) {
+        final key = open.projectPath ?? open.name;
+        if (key == path) return open.unfoldedContent;
+      }
+      return choice.read(path);
+    }
+
     final limited = LimitedReader(
-      read: choice.read,
+      read: readWithOpenTabs,
       entryContent: entryContent,
     );
     final project = await loadProject(
@@ -1384,7 +1431,10 @@ class _EditorScreenState extends State<EditorScreen>
 
   /// Opens the file a finding is in and puts the caret on its line.
   Future<void> _openFinding(LintFinding finding) async {
-    var index = _files.indexWhere((file) => file.name == finding.fileName);
+    var index = _files.indexWhere(
+      (file) =>
+          file.projectPath == finding.fileName || file.name == finding.fileName,
+    );
     if (index < 0) {
       final path = await _storedPathNamed(finding.fileName);
       if (path == null) {
@@ -1401,7 +1451,11 @@ class _EditorScreenState extends State<EditorScreen>
         if (!mounted) return;
         _openAsTab(name: finding.fileName, content: content, path: path);
       }
-      index = _files.indexWhere((file) => file.name == finding.fileName);
+      index = _files.indexWhere(
+        (file) =>
+            file.projectPath == finding.fileName ||
+            file.name == finding.fileName,
+      );
       if (index < 0) return;
     }
     final file = _files[index];
@@ -1441,8 +1495,38 @@ class _EditorScreenState extends State<EditorScreen>
       _showMessage('$name is not open and has no saved copy.');
       return false;
     }
-    _openAsTab(name: name, content: projectFile.content, readOnly: true);
-    _showMessage('$name is part of this project, opened read only.');
+    final display = p.basename(name);
+    // Where saving writes: the real file when the app holds "All files
+    // access", the document's URI inside a granted folder otherwise. Either
+    // way the tab edits the project's own file, not a copy.
+    final choice = resolved.choice;
+    final root = choice.root;
+    if (choice.kind == ProjectAccessKind.allFiles && root != null) {
+      _openAsTab(
+        name: display,
+        content: projectFile.content,
+        path: p.join(root, name),
+        projectPath: name,
+        externalPath: true,
+      );
+      return true;
+    }
+    final tree = choice.tree;
+    if (tree != null) {
+      final safEntry = await _storageAccess.entryFor(tree, name);
+      if (!mounted) return false;
+      if (safEntry != null) {
+        _openAsTab(
+          name: display,
+          content: projectFile.content,
+          uri: safEntry.uri,
+          projectPath: name,
+        );
+        return true;
+      }
+    }
+    _openAsTab(name: display, content: projectFile.content, projectPath: name);
+    _showMessage('Opened $name from this project.');
     return true;
   }
 
@@ -1503,9 +1587,7 @@ class _EditorScreenState extends State<EditorScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                granted
-                    ? 'All files access: on'
-                    : 'All files access: off',
+                granted ? 'All files access: on' : 'All files access: off',
                 style: Theme.of(context).textTheme.titleSmall,
               ),
               const SizedBox(height: 8),
@@ -1560,7 +1642,9 @@ class _EditorScreenState extends State<EditorScreen>
     final count = (report?.total ?? 0) + _runFindings.length;
     final inFile =
         (report?.countIn(_active.name) ?? 0) +
-        _runFindings.where((finding) => finding.fileName == _active.name).length;
+        _runFindings
+            .where((finding) => finding.fileName == _active.name)
+            .length;
     // The badge carries the project's count, and says how much of it is in the
     // file on screen when the two differ.
     final label = count == 0

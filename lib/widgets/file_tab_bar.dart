@@ -34,8 +34,8 @@ class FileTabBar extends StatefulWidget {
 
 class _FileTabBarState extends State<FileTabBar> {
   /// One key per tab, so the active tab can be scrolled into view.
-  final Map<EditorFile, GlobalKey> _tabKeys =
-      <EditorFile, GlobalKey>{}.cast<EditorFile, GlobalKey>();
+  final Map<EditorFile, GlobalKey> _tabKeys = <EditorFile, GlobalKey>{}
+      .cast<EditorFile, GlobalKey>();
 
   GlobalKey _keyFor(EditorFile file) =>
       _tabKeys.putIfAbsent(file, () => GlobalKey());
@@ -81,8 +81,7 @@ class _FileTabBarState extends State<FileTabBar> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  for (var i = 0; i < widget.files.length; i++)
-                    _tab(theme, i),
+                  for (var i = 0; i < widget.files.length; i++) _tab(theme, i),
                 ],
               ),
             ),
