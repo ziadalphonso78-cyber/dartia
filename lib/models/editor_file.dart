@@ -2,6 +2,21 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/dart_code_controller.dart';
 
+/// One folded block: the text that was hidden, and where its marker sits in the
+/// buffer.
+class Fold {
+  const Fold({required this.start, required this.end, required this.hidden});
+
+  /// Where the marker begins in the buffer.
+  final int start;
+
+  /// Where the marker ends in the buffer.
+  final int end;
+
+  /// The text the marker replaced.
+  final String hidden;
+}
+
 /// Represents a single open file (tab) in the editor.
 ///
 /// Holds its own [DartCodeController] so cursor position, selection and
@@ -48,6 +63,67 @@ class EditorFile {
   /// successful save wrote.
   String _savedText;
 
+  /// Blocks folded in this tab.
+  ///
+  /// A fold replaces the block's body in the buffer with a one-line marker, so
+  /// the text on screen is not the text of the file. That is why a folded tab
+  /// is read-only and why everything that saves or runs first calls [unfold]:
+  /// the marker must never reach the file.
+  final List<Fold> folds = <Fold>[];
+
+  /// True while a block is folded: the buffer holds a marker, not the file.
+  bool _folding = false;
+
+  /// The dirty state the tab had before the first fold.
+  bool _dirtyBeforeFold = false;
+
+  bool get hasFolds => folds.isNotEmpty;
+
+  /// Replaces [start]..[end] of the buffer with [marker], remembering what was
+  /// hidden.
+  ///
+  /// While a block is folded the tab reports the dirty state it had before, so
+  /// hiding a block never looks like an edit and never hides a real one.
+  void fold({
+    required int start,
+    required int end,
+    required String marker,
+    required String hidden,
+  }) {
+    if (!_folding) {
+      _dirtyBeforeFold = isDirty.value;
+      _folding = true;
+    }
+    folds.add(Fold(start: start, end: start + marker.length, hidden: hidden));
+    controller.value = TextEditingValue(
+      text: controller.text.replaceRange(start, end, marker),
+      selection: TextSelection.collapsed(offset: start),
+    );
+    isDirty.value = _dirtyBeforeFold;
+  }
+
+  /// Puts every hidden block back.
+  void unfold() {
+    if (folds.isEmpty) return;
+    var text = controller.text;
+    final ordered = List<Fold>.of(folds)
+      ..sort((a, b) => b.start.compareTo(a.start));
+    for (final fold in ordered) {
+      if (fold.end > text.length) continue;
+      text = text.replaceRange(fold.start, fold.end, fold.hidden);
+    }
+    folds.clear();
+    _folding = false;
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(
+        offset: controller.selection.baseOffset.clamp(0, text.length),
+      ),
+    );
+    _onChanged();
+  }
+
+  /// The text in the buffer.
   String get content => controller.text;
 
   /// [TextEditingController] notifies for selection and composing changes as
@@ -56,7 +132,8 @@ class EditorFile {
   /// moving the cursor does not make a saved file look edited, and undoing
   /// back to the saved text clears the flag again.
   void _onChanged() {
-    final dirty = controller.text != _savedText;
+    // A folded buffer is not the file's text, so it cannot be compared with it.
+    final dirty = _folding ? _dirtyBeforeFold : controller.text != _savedText;
     if (isDirty.value != dirty) {
       isDirty.value = dirty;
     }

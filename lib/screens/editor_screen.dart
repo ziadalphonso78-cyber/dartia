@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/editor_file.dart';
+import '../services/bracket_matcher.dart';
 import '../services/dart_analysis.dart';
 import '../services/dart_formatter.dart';
+import '../services/dart_snippets.dart';
 import '../services/dart_runner.dart';
 import '../services/dart_syntax_highlighter.dart';
 import '../services/editor_settings.dart';
@@ -95,6 +97,7 @@ class _EditorScreenState extends State<EditorScreen>
   final FocusNode _editorFocus = FocusNode();
 
   final TextEditingController _searchField = TextEditingController();
+  final TextEditingController _replaceField = TextEditingController();
   bool _searchOpen = false;
   String _searchQuery = '';
   List<int> _matches = const [];
@@ -122,6 +125,7 @@ class _EditorScreenState extends State<EditorScreen>
     WidgetsBinding.instance.removeObserver(this);
     _sessionSaveTimer?.cancel();
     _searchField.dispose();
+    _replaceField.dispose();
     _editorFocus.dispose();
     for (final file in _files) {
       _detach(file);
@@ -474,6 +478,7 @@ class _EditorScreenState extends State<EditorScreen>
 
   Future<void> _closeFile(int index) async {
     if (index < 0 || index >= _files.length) return;
+    _unfoldAll();
     final file = _files[index];
     if (!_closing.add(file)) return;
     try {
@@ -794,6 +799,7 @@ class _EditorScreenState extends State<EditorScreen>
   }
 
   Future<void> _saveActiveFile() async {
+    _unfoldAll();
     final file = _active;
     if (file.isExternal) {
       await _saveToDocument(file);
@@ -825,6 +831,7 @@ class _EditorScreenState extends State<EditorScreen>
   /// Writes the buffer to a new file the user names, and keeps editing that
   /// new file. The old file stays as it was.
   Future<void> _saveActiveFileAs() async {
+    _unfoldAll();
     final file = _active;
     if (file.isExternal) {
       await _saveDocumentAsCopy(file);
@@ -900,6 +907,7 @@ class _EditorScreenState extends State<EditorScreen>
 
   /// Reads the file back from disk, throwing away edits in the buffer.
   Future<void> _reloadActiveFile() async {
+    _unfoldAll();
     final file = _active;
     if (file.isExternal) {
       await _reloadExternal(file);
@@ -931,6 +939,95 @@ class _EditorScreenState extends State<EditorScreen>
       file.markSaved(content);
     });
     _showMessage('Reloaded ${file.name}');
+  }
+
+  /// Hides the body of the block the caret is in, leaving a one-line marker.
+  ///
+  /// A folded tab cannot be edited (the marker is not the file's text), and
+  /// every save, share or run unfolds first, so a marker never reaches a file.
+  void _foldAtCaret() {
+    final file = _active;
+    final block = foldableBlockAt(
+      file.controller.text,
+      file.controller.selection.baseOffset,
+    );
+    if (block == null) {
+      _showMessage('Nothing to fold here: put the caret inside a block.');
+      return;
+    }
+    final lines = block.hiddenLines;
+    final marker = ' ⋯ $lines ${lines == 1 ? "line" : "lines"} ⋯ ';
+    final hidden = file.controller.text.substring(
+      block.openOffset + 1,
+      block.closeOffset,
+    );
+    setState(() {
+      file.fold(
+        start: block.openOffset + 1,
+        end: block.closeOffset,
+        marker: marker,
+        hidden: hidden,
+      );
+    });
+    _showMessage('Folded $lines ${lines == 1 ? "line" : "lines"}');
+  }
+
+  /// Puts every folded block in every tab back the way it was.
+  void _unfoldAll() {
+    var changed = false;
+    for (final file in _files) {
+      if (!file.hasFolds) continue;
+      file.unfold();
+      changed = true;
+    }
+    if (changed && mounted) setState(() {});
+  }
+
+  /// Lists the ready-made Dart pieces and inserts the one that is tapped.
+  Future<void> _showSnippets() async {
+    final snippet = await showModalBottomSheet<DartSnippet>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final snippet in dartSnippets)
+              ListTile(
+                title: Text(snippet.label),
+                subtitle: Text(
+                  snippet.body.split('\n').first,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(context, snippet),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (snippet == null || !mounted) return;
+    _insertSnippet(snippet);
+  }
+
+  /// Puts [snippet] where the caret is, and selects its first placeholder so
+  /// it can be typed over.
+  void _insertSnippet(DartSnippet snippet) {
+    final controller = _active.controller;
+    final expanded = expandSnippet(snippet.body);
+    final selection = controller.selection;
+    final start = selection.isValid ? selection.start : controller.text.length;
+    final end = selection.isValid ? selection.end : controller.text.length;
+    final text = controller.text.replaceRange(start, end, expanded.text);
+    final caret = start + expanded.caretOffset;
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection(
+        baseOffset: caret,
+        extentOffset: caret + expanded.selectionLength,
+      ),
+    );
+    _editorFocus.requestFocus();
   }
 
   /// Runs the analyzer probe on the open file and shows what it found.
@@ -983,6 +1080,7 @@ class _EditorScreenState extends State<EditorScreen>
   /// An unsaved or edited file is written first, so what is shared is what is
   /// on screen.
   Future<void> _exportActiveFile() async {
+    _unfoldAll();
     final file = _active;
     if (file.isExternal) {
       await _exportExternalFile(file);
@@ -1024,6 +1122,8 @@ class _EditorScreenState extends State<EditorScreen>
   /// The buffer is sent, not the last saved file, so what runs is what is
   /// visible. Nothing is written to disk by running.
   Future<void> _runActiveFile() async {
+    // What runs must be what is in the file, not a folded view of it.
+    _unfoldAll();
     final file = _active;
     await showModalBottomSheet<void>(
       context: context,
@@ -1173,6 +1273,7 @@ class _EditorScreenState extends State<EditorScreen>
 
   void _closeSearch() {
     _searchField.clear();
+    _replaceField.clear();
     setState(() {
       _searchOpen = false;
       _searchQuery = '';
@@ -1259,6 +1360,8 @@ class _EditorScreenState extends State<EditorScreen>
   /// Writes every dirty file to the copy the app owns. Called when the app is
   /// going to the background, where it can be killed at any moment.
   Future<void> _autosaveDirtyFiles() async {
+    // A folded buffer is not the file's text: unfold before anything writes.
+    _unfoldAll();
     if (_autosaveInProgress) return;
     _autosaveInProgress = true;
     try {
@@ -1346,6 +1449,14 @@ class _EditorScreenState extends State<EditorScreen>
         _formatActiveFile();
       case 'analyze':
         unawaited(_analyzeActiveFile());
+      case 'snippets':
+        unawaited(_showSnippets());
+      case 'fold':
+        if (_active.hasFolds) {
+          _unfoldAll();
+        } else {
+          _foldAtCaret();
+        }
       case 'word-wrap':
         _toggleWordWrap();
       case 'mini-toolbar':
@@ -1361,46 +1472,151 @@ class _EditorScreenState extends State<EditorScreen>
     }
   }
 
+  /// Replaces the match the editor is standing on, then finds again so the
+  /// count and the next match reflect the new text.
+  void _replaceCurrentMatch() {
+    final query = _searchField.text;
+    if (query.isEmpty || _matches.isEmpty) return;
+    final index = _matchIndex < 0 || _matchIndex >= _matches.length
+        ? 0
+        : _matchIndex;
+    final start = _matches[index];
+    final text = _active.controller.text;
+    final replacement = _replaceField.text;
+    final updated = text.replaceRange(start, start + query.length, replacement);
+    _active.controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + replacement.length),
+    );
+    _runSearch();
+  }
+
+  /// Replaces every match in one step, ignoring case like the search does.
+  void _replaceAllMatches() {
+    final query = _searchField.text;
+    if (query.isEmpty) return;
+    final text = _active.controller.text;
+    final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+    final count = pattern.allMatches(text).length;
+    if (count == 0) return;
+    final updated = text.replaceAll(pattern, _replaceField.text);
+    _active.controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(
+        offset: updated.length < _active.controller.selection.baseOffset
+            ? updated.length
+            : _active.controller.selection.baseOffset,
+      ),
+    );
+    _runSearch();
+    _showMessage('Replaced $count ${count == 1 ? "match" : "matches"}');
+  }
+
+  /// Says the tab is showing folded blocks, and unfolds them on a tap: a tab
+  /// that cannot be edited needs to explain itself and offer the way back.
+  Widget _buildFoldBar(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.secondaryContainer,
+      child: InkWell(
+        onTap: _unfoldAll,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.unfold_more,
+                size: 16,
+                color: theme.colorScheme.onSecondaryContainer,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Folded · tap to unfold',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSecondaryContainer,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSearchBar(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
       color: theme.colorScheme.surfaceContainerHigh,
       padding: const EdgeInsets.only(left: 12, right: 4),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: TextField(
-              controller: _searchField,
-              autofocus: true,
-              style: const TextStyle(fontSize: 14),
-              decoration: const InputDecoration(
-                hintText: 'Find in file',
-                isDense: true,
-                border: InputBorder.none,
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchField,
+                  autofocus: true,
+                  style: const TextStyle(fontSize: 14),
+                  decoration: const InputDecoration(
+                    hintText: 'Find in file',
+                    isDense: true,
+                    border: InputBorder.none,
+                  ),
+                ),
               ),
-            ),
+              Text(
+                _matches.isEmpty
+                    ? '0/0'
+                    : '${_matchIndex + 1}/${_matches.length}',
+                style: theme.textTheme.labelMedium,
+              ),
+              IconButton(
+                icon: const Icon(Icons.keyboard_arrow_up),
+                tooltip: 'Previous match',
+                visualDensity: VisualDensity.compact,
+                onPressed: _matches.isEmpty ? null : _previousMatch,
+              ),
+              IconButton(
+                icon: const Icon(Icons.keyboard_arrow_down),
+                tooltip: 'Next match',
+                visualDensity: VisualDensity.compact,
+                onPressed: _matches.isEmpty ? null : _nextMatch,
+              ),
+              IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Close search',
+                visualDensity: VisualDensity.compact,
+                onPressed: _closeSearch,
+              ),
+            ],
           ),
-          Text(
-            _matches.isEmpty ? '0/0' : '${_matchIndex + 1}/${_matches.length}',
-            style: theme.textTheme.labelMedium,
-          ),
-          IconButton(
-            icon: const Icon(Icons.keyboard_arrow_up),
-            tooltip: 'Previous match',
-            visualDensity: VisualDensity.compact,
-            onPressed: _matches.isEmpty ? null : _previousMatch,
-          ),
-          IconButton(
-            icon: const Icon(Icons.keyboard_arrow_down),
-            tooltip: 'Next match',
-            visualDensity: VisualDensity.compact,
-            onPressed: _matches.isEmpty ? null : _nextMatch,
-          ),
-          IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: 'Close search',
-            visualDensity: VisualDensity.compact,
-            onPressed: _closeSearch,
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _replaceField,
+                  style: const TextStyle(fontSize: 14),
+                  decoration: const InputDecoration(
+                    hintText: 'Replace with',
+                    isDense: true,
+                    border: InputBorder.none,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.find_replace),
+                tooltip: 'Replace',
+                visualDensity: VisualDensity.compact,
+                onPressed: _matches.isEmpty ? null : _replaceCurrentMatch,
+              ),
+              IconButton(
+                icon: const Icon(Icons.change_circle_outlined),
+                tooltip: 'Replace all',
+                visualDensity: VisualDensity.compact,
+                onPressed: _matches.isEmpty ? null : _replaceAllMatches,
+              ),
+            ],
           ),
         ],
       ),
@@ -1453,6 +1669,12 @@ class _EditorScreenState extends State<EditorScreen>
                 _menuItem('reload', Icons.refresh, 'Reload'),
                 _menuItem('share', Icons.ios_share, 'Share'),
                 _menuItem('format', Icons.format_align_left, 'Format'),
+                _menuItem('snippets', Icons.notes, 'Snippets…'),
+                _menuItem(
+                  'fold',
+                  Icons.unfold_less,
+                  _active.hasFolds ? 'Unfold' : 'Fold block',
+                ),
                 _menuItem('analyze', Icons.troubleshoot, 'Analyze (probe)'),
                 _menuItem(
                   'word-wrap',
@@ -1484,6 +1706,9 @@ class _EditorScreenState extends State<EditorScreen>
               files: _files,
               activeIndex: _activeIndex,
               onSelect: (i) {
+                // Leaving a tab puts its folded blocks back, so no tab is ever
+                // left holding a marker instead of its text.
+                _unfoldAll();
                 setState(() => _activeIndex = i);
                 if (_searchOpen) _runSearch();
               },
@@ -1526,11 +1751,12 @@ class _EditorScreenState extends State<EditorScreen>
                   focusNode: _editorFocus,
                   undoController: _active.undoHistory,
                   wordWrap: _settings.wordWrap,
-                  readOnly: _active.readOnly,
+                  readOnly: _active.readOnly || _active.hasFolds,
                 ),
               ),
             ),
             if (_searchOpen) _buildSearchBar(context),
+            if (_active.hasFolds) _buildFoldBar(context),
             if (!_settings.miniToolbar) ...[
               EditorToolbar(
                 controller: _active.controller,
@@ -1544,7 +1770,10 @@ class _EditorScreenState extends State<EditorScreen>
                 onRun: _runActiveFile,
                 onCloseTab: () => _closeFile(_activeIndex),
               ),
-              SymbolBar(onInsert: _insertSymbol),
+              SymbolBar(
+                onInsert: _insertSymbol,
+                onSnippets: () => unawaited(_showSnippets()),
+              ),
             ],
           ],
         ),

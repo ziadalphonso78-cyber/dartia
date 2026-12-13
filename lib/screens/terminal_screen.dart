@@ -4,6 +4,7 @@ import '../services/dart_code_controller.dart';
 import '../services/dart_runner.dart';
 import '../widgets/code_editor_field.dart';
 import '../widgets/run_outcome_view.dart';
+import '../services/dart_snippets.dart';
 import '../widgets/symbol_bar.dart';
 
 /// A scratch panel: type Dart, run it, see what it printed, and feed a program
@@ -159,8 +160,42 @@ class _TerminalScreenState extends State<TerminalScreen> {
           ),
           const Divider(height: 1),
           Expanded(flex: 4, child: _buildOutput(context)),
-          SymbolBar(onInsert: _insertSymbol),
+          SymbolBar(onInsert: _insertSymbol, onSnippets: _showSnippets),
         ],
+      ),
+    );
+  }
+
+  /// The same ready-made Dart pieces the editor offers, for the scratch pad.
+  Future<void> _showSnippets() async {
+    final snippet = await showModalBottomSheet<DartSnippet>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final snippet in dartSnippets)
+              ListTile(
+                title: Text(snippet.label),
+                onTap: () => Navigator.pop(context, snippet),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (snippet == null || !mounted) return;
+    final expanded = expandSnippet(snippet.body);
+    final controller = _code;
+    final selection = controller.selection;
+    final start = selection.isValid ? selection.start : controller.text.length;
+    final end = selection.isValid ? selection.end : controller.text.length;
+    final text = controller.text.replaceRange(start, end, expanded.text);
+    final caret = start + expanded.caretOffset;
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection(
+        baseOffset: caret,
+        extentOffset: caret + expanded.selectionLength,
       ),
     );
   }

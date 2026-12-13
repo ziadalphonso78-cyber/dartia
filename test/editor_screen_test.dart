@@ -510,6 +510,18 @@ void main() {
     matching: find.byType(TextField),
   );
 
+  /// The find box, told apart from the replace box and the code field by its
+  /// hint text.
+  Finder searchBox() => find.ancestor(
+    of: find.text('Find in file'),
+    matching: find.byType(TextField),
+  );
+
+  Finder replaceBox() => find.ancestor(
+    of: find.text('Replace with'),
+    matching: find.byType(TextField),
+  );
+
   testWidgets('a new file takes the name the user types', (tester) async {
     final service = _FakeFileService();
     await pumpEditor(tester, service);
@@ -1043,7 +1055,7 @@ void main() {
     await tester.tap(find.byTooltip('Find in file'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField).last, 'print');
+    await tester.enterText(searchBox(), 'print');
     await tester.pumpAndSettle();
 
     expect(find.text('1/2'), findsOneWidget);
@@ -1060,6 +1072,144 @@ void main() {
       10,
       reason: 'the second print starts on the second line',
     );
+  });
+
+  testWidgets('folding hides a block, and unfolding brings it back', (
+    tester,
+  ) async {
+    await pumpEditor(tester, _FakeFileService());
+    const code = 'void main() {\n  print(1);\n  print(2);\n}\n';
+    await tester.enterText(find.byType(TextField), code);
+    await tester.pump();
+
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    field.controller!.selection = const TextSelection.collapsed(offset: 20);
+    await tester.pump();
+
+    await tapMenu(tester, 'Fold block');
+    await tester.pumpAndSettle();
+
+    expect(field.controller!.text, contains('⋯ 2 lines ⋯'));
+    expect(field.controller!.text, isNot(contains('print(1)')));
+    expect(find.text('Folded · tap to unfold'), findsOneWidget);
+
+    await tester.tap(find.text('Folded · tap to unfold'));
+    await tester.pumpAndSettle();
+
+    expect(field.controller!.text, code);
+    expect(find.text('Folded · tap to unfold'), findsNothing);
+  });
+
+  testWidgets('folding is not an edit, and saving writes the whole file', (
+    tester,
+  ) async {
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/main.dart': 'void main() {}\n'},
+    );
+    await pumpEditor(tester, service);
+    await tapMenu(tester, 'Open');
+    await tester.tap(find.text('main.dart'));
+    await tester.pumpAndSettle();
+
+    const code = 'void main() {\n  print(1);\n  print(2);\n}\n';
+    await tester.enterText(find.byType(TextField), code);
+    await tester.pump();
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    field.controller!.selection = const TextSelection.collapsed(offset: 20);
+    await tester.pump();
+    await tapMenu(tester, 'Fold block');
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('main.dart •'),
+      findsOneWidget,
+      reason: 'the edit is still unsaved',
+    );
+
+    await tester.tap(find.byTooltip('Save'));
+    await tester.pumpAndSettle();
+
+    expect(service.saves, hasLength(1));
+    expect(
+      service.saves.single.content,
+      code,
+      reason: 'the folded marker must never reach the file',
+    );
+  });
+
+  testWidgets('a snippet from the symbol bar lands at the caret', (
+    tester,
+  ) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+
+    await tapMenu(tester, 'Snippets…');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('for').last);
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(
+      field.controller!.text,
+      contains('for (var i = 0; i < count; i++) {'),
+    );
+    expect(
+      field.controller!.selection.isCollapsed,
+      isFalse,
+      reason: 'the first placeholder is selected so it can be typed over',
+    );
+  });
+
+  testWidgets('replace swaps the match the editor is on', (tester) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(
+      find.byType(TextField),
+      'print(1);\nprint(2);\nprint(3);\n',
+    );
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Find in file'));
+    await tester.pumpAndSettle();
+    await tester.enterText(searchBox(), 'print');
+    await tester.pumpAndSettle();
+    await tester.enterText(replaceBox(), 'write');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Replace'));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(
+      field.controller!.text,
+      'write(1);\nprint(2);\nprint(3);\n',
+      reason: 'only the match the editor was on changes',
+    );
+  });
+
+  testWidgets('replace all swaps every match and says how many', (
+    tester,
+  ) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(
+      find.byType(TextField),
+      'print(1);\nprint(2);\nprint(3);\n',
+    );
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Find in file'));
+    await tester.pumpAndSettle();
+    await tester.enterText(searchBox(), 'print');
+    await tester.pumpAndSettle();
+    await tester.enterText(replaceBox(), 'write');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Replace all'));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller!.text, 'write(1);\nwrite(2);\nwrite(3);\n');
+    expect(find.text('Replaced 3 matches'), findsOneWidget);
   });
 
   testWidgets('restores the open tabs and the caret from the last session', (
