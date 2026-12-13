@@ -12,6 +12,8 @@ class RunResult {
     this.truncated = false,
     this.timeSeconds,
     this.memoryKb,
+    this.cached = false,
+    this.runner = '',
   });
 
   /// Everything the program printed.
@@ -32,6 +34,13 @@ class RunResult {
 
   final double? timeSeconds;
   final int? memoryKb;
+
+  /// True when the answer is a saved one from an identical project rather than
+  /// a run that just happened.
+  final bool cached;
+
+  /// Which runner produced the answer, when it is not the shared service.
+  final String runner;
 
   bool get isSuccess => status == 'success' && exitCode == 0;
   bool get timedOut => exitCode == 124;
