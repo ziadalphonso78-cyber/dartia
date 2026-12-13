@@ -1595,6 +1595,72 @@ class _EditorScreenState extends State<EditorScreen>
 
   /// Says whether "All files access" is on, and offers the screen that turns
   /// it on.
+  /// Asks for the address of the relay that runs whole projects.
+  ///
+  /// With an address set, Run sends the project's files and its pubspec to that
+  /// relay instead of one merged file to the shared service. With the field
+  /// empty the editor behaves exactly as it did before, which is what a device
+  /// with no relay should do.
+  Future<void> _askForRunnerAddress() async {
+    final field = TextEditingController(text: _settings.relayUrl);
+    final answer = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Runner address'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'A relay runs a whole project, packages and all, on a machine '
+                'of its own. Leave it empty to run through the shared service '
+                'the way you always have.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: field,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Address',
+                  hintText: 'https://your-relay.onrender.com',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(''),
+            child: const Text('Clear'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(field.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    field.dispose();
+    if (answer == null || !mounted) return;
+    if (answer.isNotEmpty && !answer.startsWith('http')) {
+      _showMessage('That does not look like an address. It starts with https://');
+      return;
+    }
+    await _updateSettings(_settings.copyWith(relayUrl: answer));
+    if (!mounted) return;
+    _showMessage(
+      answer.isEmpty
+          ? 'Runs go through the shared service again.'
+          : 'Runs go through $answer.',
+    );
+  }
+
   Future<void> _showFilesAccess() async {
     final granted = await _storageAccess.hasAllFilesAccess();
     if (!mounted) return;
@@ -2026,6 +2092,8 @@ class _EditorScreenState extends State<EditorScreen>
         unawaited(_openFolder());
       case 'files-access':
         unawaited(_showFilesAccess());
+      case 'runner':
+        unawaited(_askForRunnerAddress());
       case 'fold':
         if (_active.hasFolds) {
           _unfoldAll();
@@ -2256,6 +2324,11 @@ class _EditorScreenState extends State<EditorScreen>
                   'files-access',
                   Icons.shield_outlined,
                   'Files access…',
+                ),
+                _menuItem(
+                  'runner',
+                  Icons.dns_outlined,
+                  'Runner address…',
                 ),
                 _menuItem(
                   'fold',

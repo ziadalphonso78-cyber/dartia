@@ -1628,4 +1628,19 @@ void main() {
     });
     await tester.pumpAndSettle();
   });
+
+  testWidgets('the runner address', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(tester, documents, 'void main() {\n  print("hi");\n}\n');
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Runner address…'));
+    await settleRealWork(tester);
+
+    expect(find.text('Runner address'), findsWidgets);
+    await capture(tester, '35-runner-address.png');
+  });
 }
