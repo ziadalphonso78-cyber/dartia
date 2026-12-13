@@ -132,15 +132,23 @@ jobs:
           set -euo pipefail
           VERSION=$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -1 | cut -d+ -f1)
           TAG="v$VERSION"
-          AAB=build/app/outputs/bundle/release/app-release.aab
-          echo "publishing $AAB as release $TAG"
+          BUILT=build/app/outputs/bundle/release/app-release.aab
+          ASSET="dartia-$VERSION.aab"
+          # The asset name is the last segment of the download URL, so upload
+          # under the name people are told, not the Gradle output name.
+          cp "$BUILT" "$ASSET"
+          echo "publishing $ASSET as release $TAG"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --target "$GITHUB_SHA" \
               --title "Dartia $VERSION" \
               --notes "Dartia $VERSION release bundle (AAB), signed with the Dartia upload key. Signing certificate SHA-256: 63:FF:4B:E0:7A:8B:8B:3C:DA:2E:D4:EF:7C:9A:E4:E2:4C:45:F8:FC:16:F1:CB:0B:1E:35:0E:FC:34:1D:5F:52. package com.vecobytex.dartia, versionCode 1, versionName $VERSION."
           fi
-          gh release upload "$TAG" "$AAB#dartia-$VERSION.aab" --clobber
+          # Remove any asset of this name from an earlier run, and the earlier
+          # app-release.aab upload, so the release lists exactly one bundle.
+          gh release delete-asset "$TAG" "$ASSET" --yes >/dev/null 2>&1 || true
+          gh release delete-asset "$TAG" app-release.aab --yes >/dev/null 2>&1 || true
+          gh release upload "$TAG" "$ASSET"
           gh release view "$TAG" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[] | {name, size, state}]}'
 
       - name: Upload AAB
