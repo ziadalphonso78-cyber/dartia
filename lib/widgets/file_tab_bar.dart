@@ -58,6 +58,16 @@ class FileTabBar extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        // A document the user keeps outside the app says so:
+                        // saving writes over their own file, not a copy.
+                        if (file.isExternal) ...[
+                          Icon(
+                            Icons.folder_outlined,
+                            size: 12,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         ValueListenableBuilder<bool>(
                           valueListenable: file.isDirty,
                           builder: (context, dirty, _) => Text(

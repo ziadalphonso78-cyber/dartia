@@ -34,8 +34,49 @@ directory (`<app documents>/dartia/`) and edits, saves and autosaves that copy.
 That path is one the app owns and can always write, so a save cannot silently
 land somewhere that later disappears.
 
-The consequence: the original file in Downloads is not modified. Files live
-inside the app until an export path exists (see "Not in this build" below).
+That is still true for everything the app creates itself, and for
+**Import a copy…**. Since 0.4.0 a file opened with **Open a file anywhere…** is
+the exception: it is edited through its own URI, in place, with the original
+document as the file that gets written (see 0.4.0 below).
+
+## 0.4.0: editing the file where the user keeps it
+
+Until 0.3.1 the editor only ever wrote its own copies: opening a file from the
+system picker imported it into `<app documents>/dartia/`, and the original was
+never touched. That kept every save writable, but it meant the work lived inside
+an app's private folder, which is not where anyone keeps their code.
+
+0.4.0 goes through the Storage Access Framework and edits the document itself:
+
+- **Open a file anywhere…** (file menu) opens the system picker on any document,
+  reads it, and edits it through its `content://` URI. Nothing is copied.
+- **New in a folder…** creates a document where the user chooses
+  (`ACTION_CREATE_DOCUMENT`) and edits it there, so a new file lands in
+  Downloads, Drive or a folder on the card, not inside the app.
+- **Save writes over that document**, in place, after asking: *"Write over the
+  original?"* The question is deliberate. This is a file the app does not own,
+  in a folder the user chose, and there is no copy to fall back on.
+- **The grant outlives the process.** Opening takes a persistable URI
+  permission, and the session stores the URI per tab, so a restart brings the
+  tab back pointing at the same document rather than at a copy.
+- **When the grant is gone or the file is gone**, the app says so: on open and
+  on save it tells the user which of the two it is. On a restart, the tab's
+  unsaved text comes back as an app-owned file instead of being dropped, because
+  the text is the user's work even when the document behind it is not reachable.
+- **Unsaved edits survive a kill.** A document outside the app is not written on
+  every pause: saving is the user's decision, and the file is not the app's. So
+  the buffer is kept as a draft next to the app's own files, and the tab comes
+  back with that text, still marked unsaved.
+- **The tab says where it lives**: a small folder icon before the name marks a
+  document outside the app.
+- **The app's own files still work exactly as before**, and **Import a copy…**
+  keeps the old behaviour for anyone who wants a copy inside the app.
+
+Two limits worth knowing:
+
+- **Rename is not offered for an outside document.** Its name belongs to the
+  folder it lives in; the app says so instead of pretending.
+- **The picker is Android's**, so its screens are not part of the app.
 
 ## 0.3.1: fitting the editor to the person using it
 
@@ -278,10 +319,10 @@ no iOS download for Dartia.
 
 ## Not in this build
 
-- **No save-to-Downloads.** Share hands the file to another app (Files, Drive,
-  a chat), but the editor does not write into Downloads itself: that needs the
-  Storage Access Framework (`ACTION_CREATE_DOCUMENT`) on Android, which
-  `file_picker`'s `saveFile` does not provide reliably.
+- **No save-to-Downloads for the app's own files.** A document opened through
+  the Storage Access Framework is written where it lives, and **New in a
+  folder…** creates one wherever the user points; a file the app owns is still
+  shared out rather than written into Downloads.
 - **No go-to-line**, and find in file does not replace text or highlight every
   match at once: it selects the match it jumps to.
 - **The caret does not scroll itself into view** when the toolbar moves it; the

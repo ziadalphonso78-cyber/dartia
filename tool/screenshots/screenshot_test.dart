@@ -21,6 +21,7 @@ import 'package:dart_code_editor/screens/terminal_screen.dart';
 import 'package:dart_code_editor/services/dart_runner.dart';
 import 'package:dart_code_editor/services/editor_settings.dart';
 import 'package:dart_code_editor/services/file_service.dart';
+import 'package:dart_code_editor/services/saf_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -70,6 +71,17 @@ class SyncFileService extends FileService {
     content: File(path).readAsStringSync(),
     reused: true,
   );
+
+  // Drafts are for unsaved edits to documents outside the app; the shots have
+  // none, and the real read would wait on the faked clock.
+  @override
+  Future<String?> readDraft(String uri) async => null;
+
+  @override
+  Future<void> writeDraft(String uri, String content) async {}
+
+  @override
+  Future<void> deleteDraft(String uri) async {}
 }
 
 /// Reads the session file the real [SessionStore] wrote, synchronously.
@@ -96,6 +108,28 @@ class SyncSessionStore extends SessionStore {
       activeIndex: index is int && index < tabs.length ? index : 0,
     );
   }
+}
+
+/// Stands in for the system document picker: the shots are about what the app
+/// shows around a document it does not own, not about Android's own picker.
+class FixedSafService extends SafService {
+  FixedSafService(this.documents);
+
+  final Map<String, String> documents;
+
+  @override
+  Future<String> read(String uri) async => documents[uri] ?? '';
+
+  @override
+  Future<bool> hasPermission(String uri) async => documents.containsKey(uri);
+
+  @override
+  Future<void> write(String uri, String content) async {
+    documents[uri] = content;
+  }
+
+  @override
+  Future<void> releasePermission(String uri) async {}
 }
 
 /// Hands back a settings state the shot is about, instead of reading the disk.
@@ -519,6 +553,22 @@ void main() {
     await capture(tester, '07-file-menu-031.png');
   });
 
+  testWidgets('file menu with the 0.4.0 entries', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(tester, documents, 'void main() {\n  print("hi");\n}\n');
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+
+    expect(find.text('New in a folder…'), findsOneWidget);
+    expect(find.text('Open a file anywhere…'), findsOneWidget);
+    expect(find.text('Import a copy…'), findsOneWidget);
+    await capture(tester, '16-menu-040.png');
+  });
+
   testWidgets('light code style', (tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
@@ -622,6 +672,73 @@ void main() {
     expect(find.byIcon(Icons.lock), findsOneWidget);
     expect(find.text('main.dart is read only now'), findsOneWidget);
     await capture(tester, '15-read-only.png');
+  });
+
+  /// Opens the editor on a document the user keeps outside the app: the tab
+  /// comes back from its URI, the way it does after a restart.
+  Future<FixedSafService> openExternalEditor(
+    WidgetTester tester,
+    Directory documents, {
+    String name = 'notes.dart',
+    String code = 'void main() {\n  print("hi");\n}\n',
+    String uri = 'content://com.android.externalstorage.documents/document/primary%3ADownload%2Fnotes.dart',
+  }) async {
+    final saf = FixedSafService({uri: code});
+    await tester.runAsync(() async {
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(
+          tabs: [SessionTab(uri: uri, name: name, cursor: 0)],
+          activeIndex: 0,
+        ),
+      );
+    });
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(const EditorSettings()),
+          safService: saf,
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+    return saf;
+  }
+
+  testWidgets('a document outside the app', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openExternalEditor(tester, documents);
+    await tester.enterText(
+      find.byType(TextField),
+      'void main() {\n  print("hi");\n}\n// edited',
+    );
+    await settleRealWork(tester);
+
+    expect(find.text('notes.dart •'), findsOneWidget);
+    await capture(tester, '17-document-outside-the-app.png');
+  });
+
+  testWidgets('saving a document asks first', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openExternalEditor(tester, documents);
+    await tester.enterText(
+      find.byType(TextField),
+      'void main() {\n  print("hi");\n}\n// edited',
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('Save'));
+    await settleRealWork(tester);
+
+    expect(find.text('Write over the original?'), findsOneWidget);
+    await capture(tester, '18-save-question.png');
   });
 
   testWidgets('rename dialog', (tester) async {
