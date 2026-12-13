@@ -10,9 +10,22 @@ import '../services/autocomplete_service.dart';
 /// syntax-highlighted, monospaced, scrollable text field on the right,
 /// with a lightweight autocomplete bar above the keyboard.
 class CodeEditorField extends StatefulWidget {
-  const CodeEditorField({super.key, required this.controller});
+  const CodeEditorField({
+    super.key,
+    required this.controller,
+    this.focusNode,
+    this.undoController,
+  });
 
   final DartCodeController controller;
+
+  /// Supplied by the editor so its toolbar can move the caret and give the
+  /// field focus back. When null the field owns one.
+  final FocusNode? focusNode;
+
+  /// Undo history for the buffer, so the toolbar's undo and redo act on this
+  /// tab's edits.
+  final UndoHistoryController? undoController;
 
   @override
   State<CodeEditorField> createState() => _CodeEditorFieldState();
@@ -23,7 +36,8 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
   final ScrollController _fieldScroll = ScrollController();
   final ScrollController _horizontalScroll = ScrollController();
   final AutocompleteService _autocomplete = AutocompleteService();
-  final FocusNode _focusNode = FocusNode();
+  late final FocusNode _ownFocusNode = FocusNode();
+  FocusNode get _focusNode => widget.focusNode ?? _ownFocusNode;
 
   static const double _lineHeight = 20;
   static const TextStyle _codeStyle = TextStyle(
@@ -118,7 +132,7 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
     _lineNumberScroll.dispose();
     _fieldScroll.dispose();
     _horizontalScroll.dispose();
-    _focusNode.dispose();
+    if (widget.focusNode == null) _ownFocusNode.dispose();
     widget.controller.removeListener(_updateSuggestions);
     super.dispose();
   }
@@ -164,9 +178,10 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
                               child: TextField(
                                 controller: widget.controller,
                                 focusNode: _focusNode,
+                                undoController: widget.undoController,
                                 maxLines: null,
                                 minLines: null,
-                                      keyboardType: TextInputType.multiline,
+                                keyboardType: TextInputType.multiline,
                                 style: _codeStyle,
                                 cursorColor: theme.colorScheme.primary,
                                 // A keyboard's helpful defaults are destructive in

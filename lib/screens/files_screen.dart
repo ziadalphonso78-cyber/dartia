@@ -109,7 +109,10 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _share(StoredFile stored) async {
     try {
-      await widget.exportService.shareFile(path: stored.path, name: stored.name);
+      await widget.exportService.shareFile(
+        path: stored.path,
+        name: stored.name,
+      );
     } catch (error) {
       if (!mounted) return;
       _showMessage('Could not share ${stored.name}: $error');
@@ -149,9 +152,8 @@ class _FilesScreenState extends State<FilesScreen> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override

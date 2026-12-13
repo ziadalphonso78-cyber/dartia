@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../models/editor_file.dart';
 
 class FileTabBar extends StatelessWidget {
@@ -57,8 +58,9 @@ class FileTabBar extends StatelessWidget {
                           builder: (context, dirty, _) => Text(
                             dirty ? '${file.name} •' : file.name,
                             style: TextStyle(
-                              fontWeight:
-                                  selected ? FontWeight.bold : FontWeight.normal,
+                              fontWeight: selected
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
                             ),
                           ),
                         ),

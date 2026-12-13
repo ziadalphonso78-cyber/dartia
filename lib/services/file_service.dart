@@ -53,8 +53,8 @@ class OpenedFile {
 /// source it imported before and opens the copy that holds their edits.
 class FileService {
   FileService({Future<Directory> Function()? documentsDirectory})
-      : _documentsDirectory =
-            documentsDirectory ?? getApplicationDocumentsDirectory;
+    : _documentsDirectory =
+          documentsDirectory ?? getApplicationDocumentsDirectory;
 
   /// Subdirectory of the app documents directory that holds edited files.
   static const String editorDirectoryName = 'dartia';
@@ -83,12 +83,14 @@ class FileService {
       final name = p.basename(entity.path);
       if (name.startsWith('.')) continue;
       final stat = await entity.stat();
-      files.add(StoredFile(
-        name: name,
-        path: entity.path,
-        modified: stat.modified,
-        size: stat.size,
-      ));
+      files.add(
+        StoredFile(
+          name: name,
+          path: entity.path,
+          modified: stat.modified,
+          size: stat.size,
+        ),
+      );
     }
     files.sort((a, b) => b.modified.compareTo(a.modified));
     return files;

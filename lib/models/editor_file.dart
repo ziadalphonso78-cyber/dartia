@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../services/dart_code_controller.dart';
 
 /// Represents a single open file (tab) in the editor.
@@ -6,12 +7,9 @@ import '../services/dart_code_controller.dart';
 /// Holds its own [DartCodeController] so cursor position, selection and
 /// undo history are preserved when the user switches between tabs.
 class EditorFile {
-  EditorFile({
-    required this.name,
-    String content = '',
-    this.path,
-  })  : _savedText = content,
-        controller = DartCodeController(text: content) {
+  EditorFile({required this.name, String content = '', this.path})
+    : _savedText = content,
+      controller = DartCodeController(text: content) {
     controller.addListener(_onChanged);
   }
 
@@ -23,6 +21,12 @@ class EditorFile {
 
   /// Text editing controller with Dart syntax highlighting attached.
   final DartCodeController controller;
+
+  /// Undo history for this tab's buffer.
+  ///
+  /// It lives with the file, not with the widget, so switching tabs and coming
+  /// back does not throw the history away.
+  final UndoHistoryController undoHistory = UndoHistoryController();
 
   /// Whether the text differs from what was last saved or loaded.
   final ValueNotifier<bool> isDirty = ValueNotifier(false);
@@ -56,6 +60,7 @@ class EditorFile {
   void dispose() {
     controller.removeListener(_onChanged);
     controller.dispose();
+    undoHistory.dispose();
     isDirty.dispose();
   }
 }

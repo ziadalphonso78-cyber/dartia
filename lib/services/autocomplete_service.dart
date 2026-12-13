@@ -14,19 +14,51 @@ class Suggestion {
 class AutocompleteService {
   static const List<Suggestion> _staticSuggestions = [
     Suggestion('void main()', 'void main() {\n  \n}', detail: 'entry point'),
-    Suggestion('class', 'class ClassName {\n  \n}', detail: 'class declaration'),
+    Suggestion(
+      'class',
+      'class ClassName {\n  \n}',
+      detail: 'class declaration',
+    ),
     Suggestion('if', 'if (condition) {\n  \n}', detail: 'statement'),
-    Suggestion('ifelse', 'if (condition) {\n  \n} else {\n  \n}', detail: 'statement'),
-    Suggestion('for', 'for (var i = 0; i < length; i++) {\n  \n}', detail: 'loop'),
+    Suggestion(
+      'ifelse',
+      'if (condition) {\n  \n} else {\n  \n}',
+      detail: 'statement',
+    ),
+    Suggestion(
+      'for',
+      'for (var i = 0; i < length; i++) {\n  \n}',
+      detail: 'loop',
+    ),
     Suggestion('forEach', 'for (final item in items) {\n  \n}', detail: 'loop'),
     Suggestion('while', 'while (condition) {\n  \n}', detail: 'loop'),
-    Suggestion('switch', 'switch (value) {\n  case _:\n    break;\n}', detail: 'statement'),
-    Suggestion('try', 'try {\n  \n} catch (e) {\n  \n}', detail: 'error handling'),
+    Suggestion(
+      'switch',
+      'switch (value) {\n  case _:\n    break;\n}',
+      detail: 'statement',
+    ),
+    Suggestion(
+      'try',
+      'try {\n  \n} catch (e) {\n  \n}',
+      detail: 'error handling',
+    ),
     Suggestion('print', 'print();', detail: 'stdout'),
-    Suggestion('Future', 'Future<void> function() async {\n  \n}', detail: 'async function'),
+    Suggestion(
+      'Future',
+      'Future<void> function() async {\n  \n}',
+      detail: 'async function',
+    ),
     Suggestion('import', "import 'package:';", detail: 'directive'),
-    Suggestion('StatelessWidget', 'class Name extends StatelessWidget {\n  const Name({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return Placeholder();\n  }\n}', detail: 'Flutter widget'),
-    Suggestion('StatefulWidget', 'class Name extends StatefulWidget {\n  const Name({super.key});\n\n  @override\n  State<Name> createState() => _NameState();\n}\n\nclass _NameState extends State<Name> {\n  @override\n  Widget build(BuildContext context) {\n    return Placeholder();\n  }\n}', detail: 'Flutter widget'),
+    Suggestion(
+      'StatelessWidget',
+      'class Name extends StatelessWidget {\n  const Name({super.key});\n\n  @override\n  Widget build(BuildContext context) {\n    return Placeholder();\n  }\n}',
+      detail: 'Flutter widget',
+    ),
+    Suggestion(
+      'StatefulWidget',
+      'class Name extends StatefulWidget {\n  const Name({super.key});\n\n  @override\n  State<Name> createState() => _NameState();\n}\n\nclass _NameState extends State<Name> {\n  @override\n  Widget build(BuildContext context) {\n    return Placeholder();\n  }\n}',
+      detail: 'Flutter widget',
+    ),
   ];
 
   /// Returns suggestions matching [prefix] (case-insensitive, prefix match),
@@ -36,7 +68,9 @@ class AutocompleteService {
     final lower = prefix.toLowerCase();
 
     final results = <Suggestion>[
-      ..._staticSuggestions.where((s) => s.label.toLowerCase().startsWith(lower)),
+      ..._staticSuggestions.where(
+        (s) => s.label.toLowerCase().startsWith(lower),
+      ),
     ];
 
     final identifierPattern = RegExp(r'\b[A-Za-z_][A-Za-z0-9_]*\b');

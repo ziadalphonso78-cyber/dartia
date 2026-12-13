@@ -85,7 +85,7 @@ typedef RunSender = Future<RunHttpResponse> Function(String code, String stdin);
 /// 429 is a normal answer, not a bug, and it is surfaced as one.
 class DartRunner {
   DartRunner({RunSender? sender, this.timeout = const Duration(seconds: 30)})
-      : _send = sender ?? _post;
+    : _send = sender ?? _post;
 
   static const String endpoint =
       'https://api.onlinecompiler.io/api/guest/run-code/';
@@ -106,7 +106,9 @@ class DartRunner {
     } on TimeoutException {
       return const RunFailed('The run service did not answer in time.');
     } on SocketException {
-      return const RunFailed('Could not reach the run service. Check the connection.');
+      return const RunFailed(
+        'Could not reach the run service. Check the connection.',
+      );
     } catch (error) {
       return RunFailed('Could not run the code: $error');
     }
@@ -123,7 +125,9 @@ class DartRunner {
       return RunFailed('Could not read the run service response: $error');
     }
     if (decoded is! Map) {
-      return const RunFailed('The run service sent something that is not a run.');
+      return const RunFailed(
+        'The run service sent something that is not a run.',
+      );
     }
 
     final rawTime = decoded['time'];
@@ -158,11 +162,15 @@ class DartRunner {
       final request = await client.postUrl(Uri.parse(endpoint));
       request.headers.contentType = ContentType.json;
       request.headers.set(HttpHeaders.userAgentHeader, 'Dartia/0.2');
-      request.add(utf8.encode(jsonEncode(<String, Object?>{
-        'compiler': compilerId,
-        'code': code,
-        if (stdin.isNotEmpty) 'input': stdin,
-      })));
+      request.add(
+        utf8.encode(
+          jsonEncode(<String, Object?>{
+            'compiler': compilerId,
+            'code': code,
+            if (stdin.isNotEmpty) 'input': stdin,
+          }),
+        ),
+      );
       final response = await request.close();
       final body = await response.transform(utf8.decoder).join();
       return RunHttpResponse(statusCode: response.statusCode, body: body);

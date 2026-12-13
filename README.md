@@ -37,6 +37,28 @@ land somewhere that later disappears.
 The consequence: the original file in Downloads is not modified. Files live
 inside the app until an export path exists (see "Not in this build" below).
 
+## 0.3.0: the controls of a real editor
+
+- **A file menu** with New, Open, Open (SAF), Save, Save As, Reload, Share,
+  Terminal and Close. Open is the app's own files; Open (SAF) is the system
+  document picker. Save As writes the buffer to a new name the user types and
+  keeps editing that new file, which is why it is a text prompt rather than
+  `file_picker.saveFile` (that one produced empty files). Reload reads the file
+  back from disk and asks first when the buffer has edits.
+- **A toolbar under the code**: undo, redo, find in file, caret left, caret
+  right, save, run and close tab. Undo history belongs to the tab, not the
+  widget, so switching tabs and coming back does not throw it away.
+- **Find in file** counts the matches, jumps between them, and selects the one
+  it lands on.
+- **A symbol row** for the keys a phone keyboard hides: braces, brackets,
+  parentheses, semicolon, both quotes, the arrow, underscore, dollar and Tab
+  (two spaces, which is what the indentation uses).
+- **The caret's line and column** are shown at the end of the toolbar.
+- **A Terminal panel** (in the file menu): type Dart, run it, read what it
+  printed, and feed stdin to a program that reads the keyboard. It keeps
+  nothing: the code is not a file, it is not part of the session, and every run
+  starts from scratch on the service. The panel says so.
+
 ## 0.2.0: remembering work, sharing it, and running it
 
 - **A files screen.** Everything the app has written lives in
@@ -121,10 +143,14 @@ lib/
   widgets/
     code_editor_field.dart        # line numbers + highlighted TextField + suggestion bar
     file_tab_bar.dart             # tab strip
-    run_sheet.dart                # what the run printed
+    run_sheet.dart                # what the run printed, under the editor
+    run_outcome_view.dart         # the run result view both panels share
+    editor_toolbar.dart           # undo/redo/find/caret/save/run/close + Ln, Col
+    symbol_bar.dart               # the keys a phone keyboard hides
   screens/
     editor_screen.dart            # tabs, saving, sharing, running
     files_screen.dart             # the files the app owns
+    terminal_screen.dart          # scratch panel: type, run, read, no state
 test/
   editor_file_test.dart           # dirty flag
   file_service_test.dart          # open/save round trip on a real temp directory
@@ -228,6 +254,10 @@ no iOS download for Dartia.
   a chat), but the editor does not write into Downloads itself: that needs the
   Storage Access Framework (`ACTION_CREATE_DOCUMENT`) on Android, which
   `file_picker`'s `saveFile` does not provide reliably.
-- **No undo button, no search, no go-to-line** (unchanged from 0.1.0).
+- **No go-to-line**, and find in file does not replace text or highlight every
+  match at once: it selects the match it jumps to.
+- **The caret does not scroll itself into view** when the toolbar moves it; the
+  document scrolls, and the editor is short enough on a phone that this has not
+  been a problem yet.
 - **iOS is not set up.** Only `android/` exists; an iOS build needs `flutter
   create --platforms=ios .` plus its own `AppIcon` set.

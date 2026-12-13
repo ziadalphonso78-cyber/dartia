@@ -12,9 +12,9 @@ class SessionTab {
   final int cursor;
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'path': path,
-        'cursor': cursor,
-      };
+    'path': path,
+    'cursor': cursor,
+  };
 
   static SessionTab? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -47,7 +47,7 @@ class SessionStore {
     this.editorDirectoryName = 'dartia',
     this.fileName = '.session.json',
   }) : _documentsDirectory =
-            documentsDirectory ?? getApplicationDocumentsDirectory;
+           documentsDirectory ?? getApplicationDocumentsDirectory;
 
   final Future<Directory> Function() _documentsDirectory;
   final String editorDirectoryName;
@@ -76,7 +76,8 @@ class SessionStore {
       ];
       if (tabs.isEmpty) return null;
       final rawIndex = raw['activeIndex'];
-      final activeIndex = rawIndex is int && rawIndex >= 0 && rawIndex < tabs.length
+      final activeIndex =
+          rawIndex is int && rawIndex >= 0 && rawIndex < tabs.length
           ? rawIndex
           : 0;
       return Session(tabs: tabs, activeIndex: activeIndex);

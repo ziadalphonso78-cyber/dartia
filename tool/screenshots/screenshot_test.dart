@@ -17,6 +17,7 @@ import 'dart:ui' as ui;
 
 import 'package:dart_code_editor/screens/editor_screen.dart';
 import 'package:dart_code_editor/screens/files_screen.dart';
+import 'package:dart_code_editor/screens/terminal_screen.dart';
 import 'package:dart_code_editor/services/dart_runner.dart';
 import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
@@ -128,6 +129,18 @@ Future<void> loadFonts() async {
     }
   }
   for (final path in [
+    '/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf',
+    '/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf',
+  ]) {
+    final arabic = File(path);
+    if (arabic.existsSync()) {
+      final loader = FontLoader('Arabic')
+        ..addFont(Future.value(arabic.readAsBytesSync().buffer.asByteData()));
+      await loader.load();
+      break;
+    }
+  }
+  for (final path in [
     '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
     '/usr/share/fonts/dejavu/DejaVuSansMono.ttf',
   ]) {
@@ -175,6 +188,9 @@ Widget phoneFrame(Widget child) {
           brightness: Brightness.dark,
         ),
         useMaterial3: true,
+        // The machine's Arabic face, so the terminal's notice is readable in
+        // the screenshot instead of showing empty boxes.
+        fontFamilyFallback: const ['Arabic'],
       ),
       home: child,
     ),
@@ -338,8 +354,105 @@ void main() {
     await tester.tap(find.byTooltip('Run'));
     await settleRealWork(tester);
 
-    expect(find.textContaining('hello from dartia'), findsWidgets,
-        reason: 'once in the code on screen, once in the output');
+    expect(
+      find.textContaining('hello from dartia'),
+      findsWidgets,
+      reason: 'once in the code on screen, once in the output',
+    );
     await capture(tester, '03-run-output.png');
+  });
+
+  testWidgets('file menu', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    final service = SyncFileService(documents);
+    final store = SyncSessionStore(documents);
+    await tester.runAsync(() async {
+      final path = await FileService(documentsDirectory: () async => documents)
+          .save(
+            content: 'void main() {\n  print("hi");\n}\n',
+            suggestedName: 'main.dart',
+          );
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(tabs: [SessionTab(path: path, cursor: 0)], activeIndex: 0),
+      );
+    });
+
+    await tester.pumpWidget(
+      phoneFrame(EditorScreen(fileService: service, sessionStore: store)),
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+
+    expect(find.text('Save As'), findsOneWidget);
+    await capture(tester, '04-file-menu.png');
+  });
+
+  testWidgets('find in file', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    final service = SyncFileService(documents);
+    final store = SyncSessionStore(documents);
+    await tester.runAsync(() async {
+      final path = await FileService(documentsDirectory: () async => documents)
+          .save(
+            content:
+                'void main() {\n'
+                '  final names = ["Ziad", "Dartia"];\n'
+                '  for (final name in names) {\n'
+                '    print("hello \$name");\n'
+                '  }\n'
+                '  print("done");\n'
+                '}\n',
+            suggestedName: 'main.dart',
+          );
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(tabs: [SessionTab(path: path, cursor: 0)], activeIndex: 0),
+      );
+    });
+
+    await tester.pumpWidget(
+      phoneFrame(EditorScreen(fileService: service, sessionStore: store)),
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('Find in file'));
+    await settleRealWork(tester);
+    await tester.enterText(find.byType(TextField).last, 'print');
+    await settleRealWork(tester);
+
+    expect(find.text('1/2'), findsOneWidget);
+    await capture(tester, '05-find.png');
+  });
+
+  testWidgets('terminal', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    final runner = DartRunner(
+      sender: (code, stdin) async => const RunHttpResponse(
+        statusCode: 200,
+        body:
+            '{"output":"hello from dartia\\n[1, 4, 9]\\n(1, record)\\n",'
+            '"error":"","status":"success","exit_code":0,"signal":null,'
+            '"truncated":false,"time":"0.3721","memory":"228672",'
+            '"total":"0.3902","time_limit":5,"memory_limit":512}',
+      ),
+    );
+
+    await tester.pumpWidget(phoneFrame(TerminalScreen(runner: runner)));
+    await settleRealWork(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Run'));
+    await settleRealWork(tester);
+
+    expect(find.text('Finished'), findsOneWidget);
+    await capture(tester, '06-terminal.png');
   });
 }

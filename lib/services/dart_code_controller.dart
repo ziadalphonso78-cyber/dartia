@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import 'dart_syntax_highlighter.dart';
 
 /// A [TextEditingController] that paints Dart syntax highlighting instead
@@ -6,7 +7,7 @@ import 'dart_syntax_highlighter.dart';
 /// the [buildTextSpan] override, so no extra rendering layer is needed.
 class DartCodeController extends TextEditingController {
   DartCodeController({super.text, this.theme = DartHighlightTheme.dark})
-      : _highlighter = DartSyntaxHighlighter(theme);
+    : _highlighter = DartSyntaxHighlighter(theme);
 
   final DartHighlightTheme theme;
   final DartSyntaxHighlighter _highlighter;
@@ -28,7 +29,9 @@ class DartCodeController extends TextEditingController {
   /// Inserts [snippet] at the current cursor position, replacing any
   /// selection, and leaves the cursor after the inserted text.
   void insertAtCursor(String snippet) {
-    final sel = selection.isValid ? selection : const TextSelection.collapsed(offset: 0);
+    final sel = selection.isValid
+        ? selection
+        : const TextSelection.collapsed(offset: 0);
     final newText = text.replaceRange(sel.start, sel.end, snippet);
     final newOffset = sel.start + snippet.length;
     value = TextEditingValue(

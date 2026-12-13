@@ -12,11 +12,7 @@ class ExportService {
   /// the subject, so the receiving app shows the file name.
   Future<void> shareFile({required String path, String? name}) async {
     await SharePlus.instance.share(
-      ShareParams(
-        files: <XFile>[XFile(path)],
-        subject: name,
-        title: name,
-      ),
+      ShareParams(files: <XFile>[XFile(path)], subject: name, title: name),
     );
   }
 }

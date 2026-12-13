@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../models/editor_file.dart';
 import '../services/dart_runner.dart';
@@ -9,9 +10,12 @@ import '../services/export_service.dart';
 import '../services/file_service.dart';
 import '../services/session_store.dart';
 import '../widgets/code_editor_field.dart';
+import '../widgets/editor_toolbar.dart';
 import '../widgets/file_tab_bar.dart';
 import '../widgets/run_sheet.dart';
+import '../widgets/symbol_bar.dart';
 import 'files_screen.dart';
+import 'terminal_screen.dart';
 
 const _welcomeSnippet = '''
 void main() {
@@ -64,6 +68,16 @@ class _EditorScreenState extends State<EditorScreen>
   /// True when any open file has unsaved edits; drives the back-button guard.
   final ValueNotifier<bool> _anyDirty = ValueNotifier<bool>(false);
 
+  /// The code field's focus, so the toolbar can hand focus back after moving
+  /// the caret or inserting a symbol.
+  final FocusNode _editorFocus = FocusNode();
+
+  final TextEditingController _searchField = TextEditingController();
+  bool _searchOpen = false;
+  String _searchQuery = '';
+  List<int> _matches = const [];
+  int _matchIndex = 0;
+
   int _activeIndex = 0;
   int _untitledCount = 1;
   bool _autosaveInProgress = false;
@@ -76,6 +90,7 @@ class _EditorScreenState extends State<EditorScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _attach(_files.first);
+    _searchField.addListener(_runSearch);
     unawaited(_restoreSession());
   }
 
@@ -83,6 +98,8 @@ class _EditorScreenState extends State<EditorScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _sessionSaveTimer?.cancel();
+    _searchField.dispose();
+    _editorFocus.dispose();
     for (final file in _files) {
       _detach(file);
       file.dispose();
@@ -149,8 +166,9 @@ class _EditorScreenState extends State<EditorScreen>
           content: opened.content,
           path: opened.path,
         );
-        final offset =
-            tab.cursor > opened.content.length ? opened.content.length : tab.cursor;
+        final offset = tab.cursor > opened.content.length
+            ? opened.content.length
+            : tab.cursor;
         if (offset > 0) {
           file.controller.selection = TextSelection.collapsed(offset: offset);
         }
@@ -161,11 +179,14 @@ class _EditorScreenState extends State<EditorScreen>
     }
     if (!mounted || restored.isEmpty) return;
 
-    final restoredActiveIndex = _clampIndex(session.activeIndex, restored.length);
+    final restoredActiveIndex = _clampIndex(
+      session.activeIndex,
+      restored.length,
+    );
+    final replaced = List<EditorFile>.of(_files);
     setState(() {
-      for (final file in _files) {
+      for (final file in replaced) {
         _detach(file);
-        file.dispose();
       }
       _files
         ..clear()
@@ -175,6 +196,7 @@ class _EditorScreenState extends State<EditorScreen>
       }
       _activeIndex = restoredActiveIndex;
     });
+    _disposeAfterFrame(replaced);
     _syncDirty();
   }
 
@@ -208,13 +230,22 @@ class _EditorScreenState extends State<EditorScreen>
         await _sessionStore.clear();
         return;
       }
-      await _sessionStore.save(
-        Session(tabs: tabs, activeIndex: activeIndex),
-      );
+      await _sessionStore.save(Session(tabs: tabs, activeIndex: activeIndex));
     } catch (_) {
       // Remembering the session is a convenience; failing to write it must
       // never interrupt editing. The next change tries again.
     }
+  }
+
+  /// Frees tabs that are no longer open, once the frame that removed them has
+  /// been built. Disposing a controller while a field still shows it throws.
+  void _disposeAfterFrame(List<EditorFile> files) {
+    if (files.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final file in files) {
+        file.dispose();
+      }
+    });
   }
 
   static int _clampIndex(int index, int length) {
@@ -234,7 +265,11 @@ class _EditorScreenState extends State<EditorScreen>
   }
 
   /// Adds a file that came from the files screen or the device picker.
-  void _openAsTab({required String name, required String content, String? path}) {
+  void _openAsTab({
+    required String name,
+    required String content,
+    String? path,
+  }) {
     final file = EditorFile(name: name, content: content, path: path);
     _attach(file);
     setState(() {
@@ -254,20 +289,22 @@ class _EditorScreenState extends State<EditorScreen>
         final shouldClose = await _confirmDiscard(file.name);
         if (shouldClose != true || !mounted) return;
       }
+      final removed = <EditorFile>[];
       setState(() {
         final removedIndex = _files.indexOf(file);
         if (removedIndex < 0) return;
         _detach(file);
-        file.dispose();
         _files.removeAt(removedIndex);
+        removed.add(file);
         // Closing a tab before the active one shifts everything after it
         // down, so the active index has to follow the file, not the position.
         if (removedIndex < _activeIndex) {
           _activeIndex -= 1;
         }
         if (_files.isEmpty) {
-          final replacement =
-              EditorFile(name: 'untitled${_untitledCount++}.dart');
+          final replacement = EditorFile(
+            name: 'untitled${_untitledCount++}.dart',
+          );
           _attach(replacement);
           _files.add(replacement);
           _activeIndex = 0;
@@ -275,7 +312,9 @@ class _EditorScreenState extends State<EditorScreen>
           _activeIndex = _files.length - 1;
         }
       });
+      _disposeAfterFrame(removed);
       _syncDirty();
+      if (_searchOpen) _runSearch();
       unawaited(_saveSession());
     } finally {
       _closing.remove(file);
@@ -371,11 +410,7 @@ class _EditorScreenState extends State<EditorScreen>
       return;
     }
     if (opened == null || !mounted) return;
-    _openAsTab(
-      name: opened.name,
-      content: opened.content,
-      path: opened.path,
-    );
+    _openAsTab(name: opened.name, content: opened.content, path: opened.path);
     if (opened.reused) {
       _showMessage('Opened your copy of ${opened.name}');
     }
@@ -404,6 +439,71 @@ class _EditorScreenState extends State<EditorScreen>
     _showMessage('Saved to $path');
     // The file has a path now, so it can be reopened on the next launch.
     unawaited(_saveSession());
+  }
+
+  /// Writes the buffer to a new file the user names, and keeps editing that
+  /// new file. The old file stays as it was.
+  Future<void> _saveActiveFileAs() async {
+    final file = _active;
+    final name = await _askForFileName(file.name);
+    if (name == null || !mounted) return;
+    final content = file.content;
+    final String path;
+    try {
+      path = await _fileService.save(content: content, suggestedName: name);
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Could not save $name: $error');
+      return;
+    }
+    if (!mounted || !_files.contains(file)) return;
+    setState(() {
+      // The saved name can differ from what was typed (a " (2)" suffix when
+      // the name is taken), so the tab shows the name that was written.
+      file.name = p.basename(path);
+      file.path = path;
+      file.markSaved(content);
+    });
+    _showMessage('Saved as $path');
+    unawaited(_saveSession());
+  }
+
+  Future<String?> _askForFileName(String current) async {
+    return showDialog<String>(
+      context: context,
+      builder: (context) => _FileNameDialog(initialName: current),
+    );
+  }
+
+  /// Reads the file back from disk, throwing away edits in the buffer.
+  Future<void> _reloadActiveFile() async {
+    final file = _active;
+    final path = file.path;
+    if (path == null) {
+      _showMessage('${file.name} has never been saved.');
+      return;
+    }
+    if (file.isDirty.value) {
+      final discard = await _confirmDiscard(file.name);
+      if (discard != true || !mounted) return;
+    }
+    final String content;
+    try {
+      content = await _fileService.readFile(path);
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Could not reload ${file.name}: $error');
+      return;
+    }
+    if (!mounted || !_files.contains(file)) return;
+    setState(() {
+      file.controller.value = TextEditingValue(
+        text: content,
+        selection: const TextSelection.collapsed(offset: 0),
+      );
+      file.markSaved(content);
+    });
+    _showMessage('Reloaded ${file.name}');
   }
 
   /// Shares the active file with another app, which is the only way work gets
@@ -462,6 +562,101 @@ class _EditorScreenState extends State<EditorScreen>
     );
   }
 
+  /// The scratch panel. It keeps nothing, so it is a route rather than a tab:
+  /// leaving it throws the buffer away, which is what it promises.
+  Future<void> _openTerminal() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => TerminalScreen(runner: _dartRunner),
+      ),
+    );
+  }
+
+  void _moveCaret(int delta) {
+    final controller = _active.controller;
+    final text = controller.text;
+    var offset = controller.selection.baseOffset;
+    if (offset < 0) offset = 0;
+    var next = offset + delta;
+    if (next < 0) next = 0;
+    if (next > text.length) next = text.length;
+    controller.selection = TextSelection.collapsed(offset: next);
+    _editorFocus.requestFocus();
+  }
+
+  void _insertSymbol(String text) {
+    _active.controller.insertAtCursor(text);
+    _editorFocus.requestFocus();
+  }
+
+  void _openSearch() {
+    setState(() => _searchOpen = true);
+    _runSearch();
+  }
+
+  void _closeSearch() {
+    _searchField.clear();
+    setState(() {
+      _searchOpen = false;
+      _searchQuery = '';
+      _matches = const [];
+      _matchIndex = 0;
+    });
+  }
+
+  /// Finds every occurrence of the search text in the active buffer.
+  void _runSearch() {
+    final query = _searchField.text;
+    final text = _active.controller.text;
+    final matches = <int>[];
+    if (query.isNotEmpty) {
+      final haystack = text.toLowerCase();
+      final needle = query.toLowerCase();
+      var index = haystack.indexOf(needle);
+      while (index != -1) {
+        matches.add(index);
+        index = haystack.indexOf(needle, index + needle.length);
+      }
+    }
+    final previousIndex = _matchIndex;
+    final nextIndex = matches.isEmpty
+        ? 0
+        : (previousIndex >= matches.length
+              ? matches.length - 1
+              : previousIndex);
+    setState(() {
+      _searchQuery = query;
+      _matches = matches;
+      _matchIndex = nextIndex;
+    });
+    if (matches.isNotEmpty) _selectMatch(nextIndex);
+  }
+
+  void _selectMatch(int index) {
+    if (index < 0 || index >= _matches.length) return;
+    final start = _matches[index];
+    final end = start + _searchQuery.length;
+    _active.controller.selection = TextSelection(
+      baseOffset: start,
+      extentOffset: end,
+    );
+    _editorFocus.requestFocus();
+  }
+
+  void _nextMatch() {
+    if (_matches.isEmpty) return;
+    setState(() => _matchIndex = (_matchIndex + 1) % _matches.length);
+    _selectMatch(_matchIndex);
+  }
+
+  void _previousMatch() {
+    if (_matches.isEmpty) return;
+    setState(() {
+      _matchIndex = (_matchIndex - 1 + _matches.length) % _matches.length;
+    });
+    _selectMatch(_matchIndex);
+  }
+
   /// Writes every dirty file to the copy the app owns. Called when the app is
   /// going to the background, where it can be killed at any moment.
   Future<void> _autosaveDirtyFiles() async {
@@ -492,8 +687,76 @@ class _EditorScreenState extends State<EditorScreen>
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _onMenuSelected(String value) {
+    switch (value) {
+      case 'new':
+        _addFile();
+      case 'open':
+        unawaited(_showFiles());
+      case 'open-saf':
+        unawaited(_openFile());
+      case 'save':
+        unawaited(_saveActiveFile());
+      case 'save-as':
+        unawaited(_saveActiveFileAs());
+      case 'reload':
+        unawaited(_reloadActiveFile());
+      case 'share':
+        unawaited(_exportActiveFile());
+      case 'terminal':
+        unawaited(_openTerminal());
+      case 'close':
+        unawaited(_closeFile(_activeIndex));
+    }
+  }
+
+  Widget _buildSearchBar(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      color: theme.colorScheme.surfaceContainerHigh,
+      padding: const EdgeInsets.only(left: 12, right: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _searchField,
+              autofocus: true,
+              style: const TextStyle(fontSize: 14),
+              decoration: const InputDecoration(
+                hintText: 'Find in file',
+                isDense: true,
+                border: InputBorder.none,
+              ),
+            ),
+          ),
+          Text(
+            _matches.isEmpty ? '0/0' : '${_matchIndex + 1}/${_matches.length}',
+            style: theme.textTheme.labelMedium,
+          ),
+          IconButton(
+            icon: const Icon(Icons.keyboard_arrow_up),
+            tooltip: 'Previous match',
+            visualDensity: VisualDensity.compact,
+            onPressed: _matches.isEmpty ? null : _previousMatch,
+          ),
+          IconButton(
+            icon: const Icon(Icons.keyboard_arrow_down),
+            tooltip: 'Next match',
+            visualDensity: VisualDensity.compact,
+            onPressed: _matches.isEmpty ? null : _nextMatch,
+          ),
+          IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: 'Close search',
+            visualDensity: VisualDensity.compact,
+            onPressed: _closeSearch,
+          ),
+        ],
+      ),
     );
   }
 
@@ -513,37 +776,77 @@ class _EditorScreenState extends State<EditorScreen>
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Dart Editor'),
+          title: const Text('Dartia'),
           actions: [
-            IconButton(
-              icon: const Icon(Icons.play_arrow),
-              tooltip: 'Run',
-              visualDensity: VisualDensity.compact,
-              onPressed: _runActiveFile,
-            ),
-            IconButton(
-              icon: const Icon(Icons.folder_outlined),
-              tooltip: 'Files',
-              visualDensity: VisualDensity.compact,
-              onPressed: _showFiles,
-            ),
-            IconButton(
-              icon: const Icon(Icons.folder_open),
-              tooltip: 'Open file',
-              visualDensity: VisualDensity.compact,
-              onPressed: _openFile,
-            ),
-            IconButton(
-              icon: const Icon(Icons.save),
-              tooltip: 'Save',
-              visualDensity: VisualDensity.compact,
-              onPressed: _saveActiveFile,
-            ),
-            IconButton(
-              icon: const Icon(Icons.ios_share),
-              tooltip: 'Share',
-              visualDensity: VisualDensity.compact,
-              onPressed: _exportActiveFile,
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.menu),
+              tooltip: 'File',
+              onSelected: _onMenuSelected,
+              itemBuilder: (context) => const [
+                PopupMenuItem<String>(
+                  value: 'new',
+                  child: ListTile(
+                    leading: Icon(Icons.note_add_outlined),
+                    title: Text('New'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'open',
+                  child: ListTile(
+                    leading: Icon(Icons.folder_outlined),
+                    title: Text('Open'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'open-saf',
+                  child: ListTile(
+                    leading: Icon(Icons.folder_open),
+                    title: Text('Open (SAF)'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'save',
+                  child: ListTile(
+                    leading: Icon(Icons.save_outlined),
+                    title: Text('Save'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'save-as',
+                  child: ListTile(
+                    leading: Icon(Icons.save_as_outlined),
+                    title: Text('Save As'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'reload',
+                  child: ListTile(
+                    leading: Icon(Icons.refresh),
+                    title: Text('Reload'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'share',
+                  child: ListTile(
+                    leading: Icon(Icons.ios_share),
+                    title: Text('Share'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'terminal',
+                  child: ListTile(
+                    leading: Icon(Icons.terminal),
+                    title: Text('Terminal'),
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'close',
+                  child: ListTile(
+                    leading: Icon(Icons.tab_unselected),
+                    title: Text('Close'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -552,19 +855,87 @@ class _EditorScreenState extends State<EditorScreen>
             FileTabBar(
               files: _files,
               activeIndex: _activeIndex,
-              onSelect: (i) => setState(() => _activeIndex = i),
+              onSelect: (i) {
+                setState(() => _activeIndex = i);
+                if (_searchOpen) _runSearch();
+              },
               onClose: _closeFile,
               onAdd: _addFile,
             ),
             Expanded(
               child: KeyedSubtree(
                 key: ValueKey(_active),
-                child: CodeEditorField(controller: _active.controller),
+                child: CodeEditorField(
+                  controller: _active.controller,
+                  focusNode: _editorFocus,
+                  undoController: _active.undoHistory,
+                ),
               ),
             ),
+            if (_searchOpen) _buildSearchBar(context),
+            EditorToolbar(
+              controller: _active.controller,
+              undoHistory: _active.undoHistory,
+              onUndo: () => _active.undoHistory.undo(),
+              onRedo: () => _active.undoHistory.redo(),
+              onFind: _openSearch,
+              onCaretLeft: () => _moveCaret(-1),
+              onCaretRight: () => _moveCaret(1),
+              onSave: _saveActiveFile,
+              onRun: _runActiveFile,
+              onCloseTab: () => _closeFile(_activeIndex),
+            ),
+            SymbolBar(onInsert: _insertSymbol),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Asks for the name a copy is saved under.
+class _FileNameDialog extends StatefulWidget {
+  const _FileNameDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_FileNameDialog> createState() => _FileNameDialogState();
+}
+
+class _FileNameDialogState extends State<_FileNameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Save as'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: const InputDecoration(labelText: 'File name'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final text = _controller.text.trim();
+            Navigator.pop(context, text.isEmpty ? null : text);
+          },
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

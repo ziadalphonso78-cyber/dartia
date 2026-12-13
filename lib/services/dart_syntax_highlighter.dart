@@ -58,20 +58,88 @@ class DartSyntaxHighlighter {
   final DartHighlightTheme theme;
 
   static const _keywords = {
-    'abstract', 'as', 'assert', 'async', 'await', 'break', 'case', 'catch',
-    'class', 'const', 'continue', 'covariant', 'default', 'deferred', 'do',
-    'dynamic', 'else', 'enum', 'export', 'extends', 'extension', 'external',
-    'factory', 'false', 'final', 'finally', 'for', 'Function', 'get', 'hide',
-    'if', 'implements', 'import', 'in', 'interface', 'is', 'late', 'library',
-    'mixin', 'new', 'null', 'on', 'operator', 'part', 'required', 'rethrow',
-    'return', 'sealed', 'set', 'show', 'static', 'super', 'switch', 'sync',
-    'this', 'throw', 'true', 'try', 'typedef', 'var', 'void', 'while', 'with',
+    'abstract',
+    'as',
+    'assert',
+    'async',
+    'await',
+    'break',
+    'case',
+    'catch',
+    'class',
+    'const',
+    'continue',
+    'covariant',
+    'default',
+    'deferred',
+    'do',
+    'dynamic',
+    'else',
+    'enum',
+    'export',
+    'extends',
+    'extension',
+    'external',
+    'factory',
+    'false',
+    'final',
+    'finally',
+    'for',
+    'Function',
+    'get',
+    'hide',
+    'if',
+    'implements',
+    'import',
+    'in',
+    'interface',
+    'is',
+    'late',
+    'library',
+    'mixin',
+    'new',
+    'null',
+    'on',
+    'operator',
+    'part',
+    'required',
+    'rethrow',
+    'return',
+    'sealed',
+    'set',
+    'show',
+    'static',
+    'super',
+    'switch',
+    'sync',
+    'this',
+    'throw',
+    'true',
+    'try',
+    'typedef',
+    'var',
+    'void',
+    'while',
+    'with',
     'yield',
   };
 
   static const _builtinTypes = {
-    'int', 'double', 'num', 'bool', 'String', 'List', 'Map', 'Set', 'Object',
-    'Iterable', 'Future', 'Stream', 'Duration', 'Never', 'Record',
+    'int',
+    'double',
+    'num',
+    'bool',
+    'String',
+    'List',
+    'Map',
+    'Set',
+    'Object',
+    'Iterable',
+    'Future',
+    'Stream',
+    'Duration',
+    'Never',
+    'Record',
   };
 
   // Order matters: earlier patterns win when spans overlap at the same
@@ -130,7 +198,12 @@ class DartSyntaxHighlighter {
         }
       }
 
-      spans.add(TextSpan(text: value, style: TextStyle(color: color)));
+      spans.add(
+        TextSpan(
+          text: value,
+          style: TextStyle(color: color),
+        ),
+      );
       lastEnd = match.end;
     }
 
@@ -138,6 +211,9 @@ class DartSyntaxHighlighter {
       spans.add(TextSpan(text: text.substring(lastEnd)));
     }
 
-    return TextSpan(style: TextStyle(color: theme.base), children: spans);
+    return TextSpan(
+      style: TextStyle(color: theme.base),
+      children: spans,
+    );
   }
 }

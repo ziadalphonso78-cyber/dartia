@@ -5,6 +5,7 @@ import 'package:dart_code_editor/services/dart_runner.dart';
 import 'package:dart_code_editor/services/export_service.dart';
 import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
+import 'package:dart_code_editor/widgets/editor_toolbar.dart';
 import 'package:dart_code_editor/widgets/file_tab_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -20,6 +21,13 @@ class _FakeFileService extends FileService {
   /// path -> content, standing in for the files the app owns.
   final Map<String, String> stored;
   final List<({String path, String content})> saves = [];
+
+  @override
+  Future<String> readFile(String path) async {
+    final content = stored[path];
+    if (content == null) throw StateError('no such file: $path');
+    return content;
+  }
 
   @override
   Future<OpenedFile> openStored(String path) async {
@@ -56,6 +64,22 @@ class _FakeFileService extends FileService {
     final target = path ?? '/app/documents/dartia/$suggestedName';
     saves.add((path: target, content: content));
     return target;
+  }
+}
+
+/// Counts the undo and redo the toolbar asks for, without a real edit history.
+class _RecordingUndoHistory extends UndoHistoryController {
+  int undos = 0;
+  int redos = 0;
+
+  @override
+  void undo() {
+    undos++;
+  }
+
+  @override
+  void redo() {
+    redos++;
   }
 }
 
@@ -126,6 +150,14 @@ String activeName(WidgetTester tester) {
 
 /// Sends the Android back button, the same platform message the framework
 /// handles for the system back gesture.
+/// Opens the file menu and taps one of its items.
+Future<void> tapMenu(WidgetTester tester, String item) async {
+  await tester.tap(find.byTooltip('File'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(item).last);
+  await tester.pumpAndSettle();
+}
+
 Future<void> pressSystemBack(WidgetTester tester) async {
   await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
     'flutter/navigation',
@@ -299,8 +331,7 @@ void main() {
     );
     await pumpEditor(tester, service);
 
-    await tester.tap(find.byTooltip('Open file'));
-    await tester.pumpAndSettle();
+    await tapMenu(tester, 'Open (SAF)');
     expect(activeName(tester), 'notes.dart');
 
     await tester.enterText(find.byType(TextField), 'void main() { print(1); }');
@@ -316,11 +347,192 @@ void main() {
     expect(find.text('notes.dart •'), findsNothing);
   });
 
-  testWidgets('there is no Save As control', (tester) async {
-    await pumpEditor(tester, _FakeFileService());
+  testWidgets('Save As writes a new file and moves the tab to it', (
+    tester,
+  ) async {
+    final service = _FakeFileService();
+    await pumpEditor(tester, service);
 
-    expect(find.byTooltip('Save as'), findsNothing);
-    expect(find.byIcon(Icons.save_as), findsNothing);
+    await tester.enterText(find.byType(TextField), 'void main() { print(1); }');
+    await tester.pump();
+    await tapMenu(tester, 'Save As');
+
+    expect(find.text('Save as'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'copy.dart');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(service.saves, hasLength(1));
+    expect(service.saves.single.path, endsWith('/dartia/copy.dart'));
+    expect(service.saves.single.content, 'void main() { print(1); }');
+    expect(activeName(tester), 'copy.dart');
+    expect(
+      find.text('copy.dart •'),
+      findsNothing,
+      reason: 'the buffer was written, so the tab is clean',
+    );
+  });
+
+  testWidgets('Reload reads the file back from disk', (tester) async {
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/main.dart': 'void main() { print(2); }'},
+    );
+    final store = _FakeSessionStore(
+      session: const Session(
+        tabs: [SessionTab(path: '/app/documents/dartia/main.dart', cursor: 0)],
+        activeIndex: 0,
+      ),
+    );
+    await pumpEditor(tester, service, sessionStore: store);
+    expect(find.text('void main() { print(2); }'), findsOneWidget);
+
+    service.stored['/app/documents/dartia/main.dart'] =
+        'void main() { print(3); }';
+    await tapMenu(tester, 'Reload');
+
+    expect(find.text('void main() { print(3); }'), findsOneWidget);
+  });
+
+  testWidgets('the toolbar undo and redo reach the tab history', (
+    tester,
+  ) async {
+    final controller = TextEditingController(text: 'x');
+    final history = _RecordingUndoHistory()
+      ..value = const UndoHistoryValue(canUndo: true, canRedo: true);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EditorToolbar(
+            controller: controller,
+            undoHistory: history,
+            onUndo: history.undo,
+            onRedo: history.redo,
+            onFind: () {},
+            onCaretLeft: () {},
+            onCaretRight: () {},
+            onSave: () {},
+            onRun: () {},
+            onCloseTab: () {},
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byTooltip('Undo'));
+    await tester.tap(find.byTooltip('Redo'));
+    await tester.pump();
+
+    expect(history.undos, 1);
+    expect(history.redos, 1);
+  });
+
+  testWidgets('the toolbar disables undo and redo with no history', (
+    tester,
+  ) async {
+    final controller = TextEditingController(text: 'x');
+    final history = _RecordingUndoHistory();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EditorToolbar(
+            controller: controller,
+            undoHistory: history,
+            onUndo: history.undo,
+            onRedo: history.redo,
+            onFind: () {},
+            onCaretLeft: () {},
+            onCaretRight: () {},
+            onSave: () {},
+            onRun: () {},
+            onCloseTab: () {},
+          ),
+        ),
+      ),
+    );
+
+    IconButton button(String tooltip) => tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byTooltip(tooltip),
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect(button('Undo').onPressed, isNull);
+    expect(button('Redo').onPressed, isNull);
+  });
+
+  testWidgets('the caret buttons move one character at a time', (tester) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(find.byType(TextField), 'void main() {}');
+    await tester.pump();
+
+    final controller = tester
+        .widget<TextField>(find.byType(TextField))
+        .controller!;
+    final before = controller.selection.baseOffset;
+
+    await tester.tap(find.byTooltip('Caret left'));
+    await tester.pumpAndSettle();
+    expect(controller.selection.baseOffset, before - 1);
+
+    await tester.tap(find.byTooltip('Caret right'));
+    await tester.pumpAndSettle();
+    expect(controller.selection.baseOffset, before);
+  });
+
+  testWidgets('the symbol keys put their character at the caret', (
+    tester,
+  ) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(find.byType(TextField), 'void main() ');
+    await tester.pump();
+
+    await tester.tap(find.text('{'));
+    await tester.pumpAndSettle();
+
+    final controller = tester
+        .widget<TextField>(find.byType(TextField))
+        .controller!;
+    expect(controller.text, 'void main() {');
+    expect(controller.selection.baseOffset, controller.text.length);
+  });
+
+  testWidgets('the line and column follow the caret', (tester) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(find.byType(TextField), 'a\nbb\nccc');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ln 3, Col 4'), findsOneWidget);
+  });
+
+  testWidgets('find in file counts the matches and selects the next one', (
+    tester,
+  ) async {
+    await pumpEditor(tester, _FakeFileService());
+    await tester.enterText(find.byType(TextField), 'print(1);\nprint(2);\n');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Find in file'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).last, 'print');
+    await tester.pumpAndSettle();
+
+    expect(find.text('1/2'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Next match'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2/2'), findsOneWidget);
+    final controller = tester
+        .widget<TextField>(find.byType(TextField).first)
+        .controller!;
+    expect(
+      controller.selection.baseOffset,
+      10,
+      reason: 'the second print starts on the second line',
+    );
   });
 
   testWidgets('restores the open tabs and the caret from the last session', (
@@ -411,8 +623,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'void main() { print(2); }');
     await tester.pump();
-    await tester.tap(find.byTooltip('Share'));
-    await tester.pumpAndSettle();
+    await tapMenu(tester, 'Share');
 
     expect(
       service.saves,
@@ -431,8 +642,7 @@ void main() {
     );
     await pumpEditor(tester, service);
 
-    await tester.tap(find.byTooltip('Files'));
-    await tester.pumpAndSettle();
+    await tapMenu(tester, 'Open');
     expect(find.text('old_work.dart'), findsOneWidget);
 
     await tester.tap(find.text('old_work.dart'));
