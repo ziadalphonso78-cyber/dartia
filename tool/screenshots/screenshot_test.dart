@@ -2,13 +2,17 @@
 // looked at instead of imagined.
 //
 // It is not part of `flutter test`: it lives outside test/ on purpose, because
-// it writes files and the font it loads is the one on this machine. Run it with
+// it writes files and the fonts it loads are the ones on this machine. Run it
+// with
 //
 //     flutter test tool/screenshots/screenshot_test.dart
 //
 // and look in build/screenshots/.
+//
+// Real disk IO and rendering to an image both need tester.runAsync: the test
+// zone fakes time, so a real file read or a real raster would never finish.
+import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:dart_code_editor/screens/editor_screen.dart';
@@ -22,6 +26,74 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+/// The test zone fakes time, so a file read started by a widget's initState
+/// never completes. These read the same real files synchronously instead, so
+/// the screens render the real contents on the real widgets.
+class SyncFileService extends FileService {
+  SyncFileService(this.documents) : super(documentsDirectory: () async => documents);
+
+  final Directory documents;
+
+  Directory get _dir =>
+      Directory(p.join(documents.path, FileService.editorDirectoryName));
+
+  @override
+  Future<List<StoredFile>> listFiles() async {
+    final files = <StoredFile>[];
+    if (_dir.existsSync()) {
+      for (final entity in _dir.listSync()) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (name.startsWith('.')) continue;
+        final stat = entity.statSync();
+        files.add(StoredFile(
+          name: name,
+          path: entity.path,
+          modified: stat.modified,
+          size: stat.size,
+        ));
+      }
+    }
+    files.sort((a, b) => b.modified.compareTo(a.modified));
+    return files;
+  }
+
+  @override
+  Future<OpenedFile> openStored(String path) async => OpenedFile(
+        name: p.basename(path),
+        path: path,
+        content: File(path).readAsStringSync(),
+        reused: true,
+      );
+}
+
+/// Reads the session file the real [SessionStore] wrote, synchronously.
+class SyncSessionStore extends SessionStore {
+  SyncSessionStore(this.documents) : super(documentsDirectory: () async => documents);
+
+  final Directory documents;
+
+  @override
+  Future<Session?> load() async {
+    final file = File(
+      p.join(documents.path, editorDirectoryName, fileName),
+    );
+    if (!file.existsSync()) return null;
+    final raw = jsonDecode(file.readAsStringSync());
+    if (raw is! Map) return null;
+    final tabs = <SessionTab>[
+      for (final tab in (raw['tabs'] as List))
+        if (SessionTab.fromJson(tab) case final SessionTab parsed) parsed,
+    ];
+    if (tabs.isEmpty) return null;
+    final index = raw['activeIndex'];
+    return Session(
+      tabs: tabs,
+      activeIndex: index is int && index < tabs.length ? index : 0,
+    );
+  }
+}
+
 const _outputDirectory = 'build/screenshots';
 final GlobalKey _shotKey = GlobalKey();
 
@@ -30,6 +102,14 @@ final GlobalKey _shotKey = GlobalKey();
 Future<void> loadFonts() async {
   final flutterRoot = Platform.environment['FLUTTER_ROOT'];
   if (flutterRoot != null) {
+    final icons = File(
+      p.join(flutterRoot, 'bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf'),
+    );
+    if (icons.existsSync()) {
+      final loader = FontLoader('MaterialIcons')
+        ..addFont(Future.value(icons.readAsBytesSync().buffer.asByteData()));
+      await loader.load();
+    }
     final roboto = File(
       p.join(flutterRoot, 'bin/cache/artifacts/material_fonts/Roboto-Regular.ttf'),
     );
@@ -54,15 +134,26 @@ Future<void> loadFonts() async {
 }
 
 Future<void> capture(WidgetTester tester, String name) async {
-  final boundary = _shotKey.currentContext!.findRenderObject()!
-      as RenderRepaintBoundary;
-  final image = await boundary.toImage(pixelRatio: 3);
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-  final file = File(p.join(_outputDirectory, name));
-  await file.parent.create(recursive: true);
-  await file.writeAsBytes(bytes!.buffer.asUint8List());
-  // ignore: avoid_print
-  print('wrote ${file.path} (${bytes.lengthInBytes} bytes)');
+  await tester.runAsync(() async {
+    final boundary = _shotKey.currentContext!.findRenderObject()!
+        as RenderRepaintBoundary;
+    final image = await boundary.toImage(pixelRatio: 3);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    final file = File(p.join(_outputDirectory, name));
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes!.buffer.asUint8List());
+    // ignore: avoid_print
+    print('wrote ${file.path} (${bytes.lengthInBytes} bytes)');
+  });
+}
+
+/// Lets real disk IO (the session load, the file listing) actually finish,
+/// then pumps the frame that shows its result.
+Future<void> settleRealWork(WidgetTester tester) async {
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 250)),
+  );
+  await tester.pumpAndSettle();
 }
 
 Widget phoneFrame(Widget child) {
@@ -85,32 +176,42 @@ Widget phoneFrame(Widget child) {
 void main() {
   setUpAll(loadFonts);
 
+  late Directory documents;
+
+  setUp(() async {
+    documents = await Directory.systemTemp.createTemp('dartia_shots');
+  });
+
+  tearDown(() async {
+    if (documents.existsSync()) await documents.delete(recursive: true);
+  });
+
   testWidgets('files screen', (tester) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
 
-    final documents = await Directory.systemTemp.createTemp('dartia_shots');
-    addTearDown(() async {
-      if (documents.existsSync()) await documents.delete(recursive: true);
+    final service = SyncFileService(documents);
+    await tester.runAsync(() async {
+      await FileService(documentsDirectory: () async => documents).save(
+        content: 'void main() {\n  print("Hello, Dart!");\n}\n',
+        suggestedName: 'main.dart',
+      );
+      await FileService(documentsDirectory: () async => documents).save(
+        content:
+            'class Counter {\n  int value = 0;\n  void bump() => value++;\n}\n',
+        suggestedName: 'counter.dart',
+      );
+      await FileService(documentsDirectory: () async => documents).save(
+        content: '// scores\nfinal scores = [98, 72, 65];\n',
+        suggestedName: 'notes.dart',
+      );
     });
-    final service = FileService(documentsDirectory: () async => documents);
-    await service.save(
-      content: 'void main() {\n  print("Hello, Dart!");\n}\n',
-      suggestedName: 'main.dart',
-    );
-    await service.save(
-      content: 'class Counter {\n  int value = 0;\n  void bump() => value++;\n}\n',
-      suggestedName: 'counter.dart',
-    );
-    await service.save(
-      content: '// notes\nfinal scores = [98, 72, 65];\n',
-      suggestedName: 'notes.dart',
-    );
 
     await tester.pumpWidget(phoneFrame(FilesScreen(fileService: service)));
-    await tester.pumpAndSettle();
+    await settleRealWork(tester);
 
+    expect(find.text('main.dart'), findsOneWidget);
     await capture(tester, '01-files-screen.png');
   });
 
@@ -119,46 +220,47 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
 
-    final documents = await Directory.systemTemp.createTemp('dartia_shots');
-    addTearDown(() async {
-      if (documents.existsSync()) await documents.delete(recursive: true);
-    });
-    final service = FileService(documentsDirectory: () async => documents);
-    final store = SessionStore(documentsDirectory: () async => documents);
+    final realService = FileService(documentsDirectory: () async => documents);
+    final service = SyncFileService(documents);
+    final store = SyncSessionStore(documents);
 
-    // First launch: open a file, type into it, then go to the background the
-    // way the system does when the user leaves the app.
-    final opened = await service.save(
-      content: 'void main() {\n  final names = ["Ziad", "Dartia"];\n}\n',
-      suggestedName: 'main.dart',
-    );
-    final firstLaunch = await tester.runAsync(() async {
-      final saved = await service.openStored(opened);
-      await service.save(
-        content:
-            'void main() {\n  final names = ["Ziad", "Dartia"];\n  for (final name in names) {\n    print("hello \$name");\n  }\n}\n',
-        path: opened,
+    const edited = 'void main() {\n'
+        '  final names = ["Ziad", "Dartia"];\n'
+        '  for (final name in names) {\n'
+        '    print("hello \$name");\n'
+        '  }\n'
+        '}\n';
+    final cursor = edited.indexOf('print') + 5;
+
+    // First launch: the file is opened, edited and saved, then the app is
+    // backgrounded the way the system does when the user leaves it.
+    await tester.runAsync(() async {
+      final path = await realService.save(
+        content: 'void main() {\n  final names = ["Ziad", "Dartia"];\n}\n',
         suggestedName: 'main.dart',
       );
-      await store.save(Session(
-        tabs: [SessionTab(path: saved.path, cursor: 46)],
+      await realService.save(
+        content: edited,
+        path: path,
+        suggestedName: 'main.dart',
+      );
+      await SessionStore(documentsDirectory: () async => documents).save(Session(
+        tabs: [SessionTab(path: path, cursor: cursor)],
         activeIndex: 0,
       ));
-      return saved;
     });
-    expect(firstLaunch, isNotNull);
 
-    // Second launch: a brand new widget tree, same storage.
+    // Second launch: a brand new widget tree over the same storage.
     await tester.pumpWidget(phoneFrame(EditorScreen(
       fileService: service,
       sessionStore: store,
     )));
-    await tester.pumpAndSettle();
+    await settleRealWork(tester);
 
     final field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.controller!.text, contains('for (final name in names)'),
+    expect(field.controller!.text, edited,
         reason: 'the restored tab shows the saved file');
-    expect(field.controller!.selection.baseOffset, 46,
+    expect(field.controller!.selection.baseOffset, cursor,
         reason: 'the caret is back where it was left');
 
     await tester.showKeyboard(find.byType(TextField));
@@ -172,12 +274,8 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
 
-    final documents = await Directory.systemTemp.createTemp('dartia_shots');
-    addTearDown(() async {
-      if (documents.existsSync()) await documents.delete(recursive: true);
-    });
-    final service = FileService(documentsDirectory: () async => documents);
-    final store = SessionStore(documentsDirectory: () async => documents);
+    final service = SyncFileService(documents);
+    final store = SyncSessionStore(documents);
 
     // The response below is a real one, recorded from the service on
     // 13 Dec 2026 for exactly this program.
@@ -191,16 +289,28 @@ void main() {
       ),
     );
 
+    await tester.runAsync(() async {
+      await service.save(
+        content: 'void main() {\n'
+            '  print("hello from dartia");\n'
+            '  print([1, 2, 3].map((n) => n * n).toList());\n'
+            '  print((1, "record"));\n'
+            '}\n',
+        suggestedName: 'main.dart',
+      );
+    });
+
     await tester.pumpWidget(phoneFrame(EditorScreen(
       fileService: service,
       sessionStore: store,
       dartRunner: runner,
     )));
-    await tester.pumpAndSettle();
+    await settleRealWork(tester);
 
     await tester.tap(find.byTooltip('Run'));
-    await tester.pumpAndSettle();
+    await settleRealWork(tester);
 
+    expect(find.textContaining('hello from dartia'), findsOneWidget);
     await capture(tester, '03-run-output.png');
   });
 }
