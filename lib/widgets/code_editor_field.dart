@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
 import '../services/dart_code_controller.dart';
 import '../services/autocomplete_service.dart';
 
@@ -18,6 +21,7 @@ class CodeEditorField extends StatefulWidget {
 class _CodeEditorFieldState extends State<CodeEditorField> {
   final ScrollController _lineNumberScroll = ScrollController();
   final ScrollController _fieldScroll = ScrollController();
+  final ScrollController _horizontalScroll = ScrollController();
   final AutocompleteService _autocomplete = AutocompleteService();
   final FocusNode _focusNode = FocusNode();
 
@@ -78,10 +82,42 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
 
   int get _lineCount => '\n'.allMatches(widget.controller.text).length + 1;
 
+  /// The width of one character in the editor's monospaced font.
+  double get _characterWidth {
+    final painter = TextPainter(
+      text: const TextSpan(text: 'MMMMMMMMMM', style: _codeStyle),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width / 10;
+    painter.dispose();
+    return width;
+  }
+
+  /// How wide the longest line is, so the field can be made that wide and the
+  /// long line scrolls sideways instead of wrapping.
+  ///
+  /// A wrapped line is two rows on screen but one line number, which is how the
+  /// numbers drifted away from the code they belong to.
+  double _widestLineWidth() {
+    final text = widget.controller.text;
+    var longest = 0;
+    var lineStart = 0;
+    for (var i = 0; i <= text.length; i++) {
+      if (i == text.length || text.codeUnitAt(i) == 0x0A) {
+        final length = i - lineStart;
+        if (length > longest) longest = length;
+        lineStart = i + 1;
+      }
+    }
+    return longest * _characterWidth;
+  }
+
   @override
   void dispose() {
     _lineNumberScroll.dispose();
     _fieldScroll.dispose();
+    _horizontalScroll.dispose();
     _focusNode.dispose();
     widget.controller.removeListener(_updateSuggestions);
     super.dispose();
@@ -111,34 +147,50 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     child: SingleChildScrollView(
                       controller: _fieldScroll,
-                      child: IntrinsicHeight(
-                        child: TextField(
-                          controller: widget.controller,
-                          focusNode: _focusNode,
-                          maxLines: null,
-                          minLines: null,
-                          keyboardType: TextInputType.multiline,
-                          style: _codeStyle,
-                          cursorColor: theme.colorScheme.primary,
-                          // A keyboard's helpful defaults are destructive in
-                          // code: autocorrect rewrites identifiers, suggestions
-                          // put words in the bar where code should be, and
-                          // smart quotes and dashes replace the characters
-                          // Dart syntax is made of (a " becomes a “ and the
-                          // string literal no longer compiles).
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          smartQuotesType: SmartQuotesType.disabled,
-                          smartDashesType: SmartDashesType.disabled,
-                          textCapitalization: TextCapitalization.none,
-                          enableIMEPersonalizedLearning: false,
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: EdgeInsets.zero,
-                          ),
-                          inputFormatters: [_AutoIndentFormatter()],
-                        ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          // One logical line is one row: a line that does not
+                          // fit scrolls sideways. That keeps the numbers on the
+                          // left lined up with the lines on the right.
+                          final width = math.max(
+                            constraints.maxWidth,
+                            _widestLineWidth() + 24,
+                          );
+                          return SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            controller: _horizontalScroll,
+                            child: SizedBox(
+                              width: width,
+                              child: TextField(
+                                controller: widget.controller,
+                                focusNode: _focusNode,
+                                maxLines: null,
+                                minLines: null,
+                                      keyboardType: TextInputType.multiline,
+                                style: _codeStyle,
+                                cursorColor: theme.colorScheme.primary,
+                                // A keyboard's helpful defaults are destructive in
+                                // code: autocorrect rewrites identifiers, suggestions
+                                // put words in the bar where code should be, and
+                                // smart quotes and dashes replace the characters
+                                // Dart syntax is made of (a " becomes a “ and the
+                                // string literal no longer compiles).
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                smartQuotesType: SmartQuotesType.disabled,
+                                smartDashesType: SmartDashesType.disabled,
+                                textCapitalization: TextCapitalization.none,
+                                enableIMEPersonalizedLearning: false,
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                                inputFormatters: [_AutoIndentFormatter()],
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -147,10 +199,11 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
             ),
           ),
         ),
-        if (_suggestions.isNotEmpty) _SuggestionBar(
-          suggestions: _suggestions,
-          onSelected: _applySuggestion,
-        ),
+        if (_suggestions.isNotEmpty)
+          _SuggestionBar(
+            suggestions: _suggestions,
+            onSelected: _applySuggestion,
+          ),
       ],
     );
   }
@@ -167,7 +220,8 @@ class _AutoIndentFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final isNewline = newValue.text.length == oldValue.text.length + 1 &&
+    final isNewline =
+        newValue.text.length == oldValue.text.length + 1 &&
         newValue.selection.baseOffset > 0 &&
         newValue.text[newValue.selection.baseOffset - 1] == '\n';
 
@@ -183,7 +237,8 @@ class _AutoIndentFormatter extends TextInputFormatter {
 
     if (insertion.isEmpty) return newValue;
 
-    final newText = newValue.text.substring(0, cursor) +
+    final newText =
+        newValue.text.substring(0, cursor) +
         insertion +
         newValue.text.substring(cursor);
     return TextEditingValue(
@@ -206,7 +261,8 @@ class _LineNumberColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.5);
+    final color = Theme.of(context).colorScheme.onSurfaceVariant
+        .withValues(alpha: 0.5);
     return SizedBox(
       width: 44,
       child: SingleChildScrollView(
@@ -259,7 +315,10 @@ class _SuggestionBar extends StatelessWidget {
         itemBuilder: (context, i) {
           final s = suggestions[i];
           return ActionChip(
-            label: Text(s.label, style: const TextStyle(fontFamily: 'monospace')),
+            label: Text(
+              s.label,
+              style: const TextStyle(fontFamily: 'monospace'),
+            ),
             onPressed: () => onSelected(s),
           );
         },

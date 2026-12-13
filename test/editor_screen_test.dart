@@ -13,7 +13,7 @@ import 'package:path/path.dart' as p;
 /// touching the file system or the platform file picker.
 class _FakeFileService extends FileService {
   _FakeFileService({this.openResult, Map<String, String>? stored})
-      : stored = stored ?? <String, String>{};
+    : stored = stored ?? <String, String>{};
 
   OpenedFile? openResult;
 
@@ -35,14 +35,14 @@ class _FakeFileService extends FileService {
 
   @override
   Future<List<StoredFile>> listFiles() async => <StoredFile>[
-        for (final entry in stored.entries)
-          StoredFile(
-            name: p.basename(entry.key),
-            path: entry.key,
-            modified: DateTime(2026, 12, 13, 12),
-            size: entry.value.length,
-          ),
-      ];
+    for (final entry in stored.entries)
+      StoredFile(
+        name: p.basename(entry.key),
+        path: entry.key,
+        modified: DateTime(2026, 12, 13, 12),
+        size: entry.value.length,
+      ),
+  ];
 
   @override
   Future<OpenedFile?> pickAndOpen() async => openResult;
@@ -97,23 +97,22 @@ Future<void> pumpEditor(
   ExportService? exportService,
   DartRunner? dartRunner,
 }) async {
-  await tester.pumpWidget(MaterialApp(
-    home: EditorScreen(
-      fileService: service,
-      sessionStore: sessionStore,
-      exportService: exportService ?? const ExportService(),
-      dartRunner: dartRunner,
+  await tester.pumpWidget(
+    MaterialApp(
+      home: EditorScreen(
+        fileService: service,
+        sessionStore: sessionStore,
+        exportService: exportService ?? const ExportService(),
+        dartRunner: dartRunner,
+      ),
     ),
-  ));
+  );
   await tester.pumpAndSettle();
 }
 
 /// A runner that answers with [body] and [statusCode] instead of a network
 /// round trip.
-DartRunner cannedRunner({
-  required int statusCode,
-  required String body,
-}) {
+DartRunner cannedRunner({required int statusCode, required String body}) {
   return DartRunner(
     sender: (code, stdin) async =>
         RunHttpResponse(statusCode: statusCode, body: body),
@@ -136,27 +135,34 @@ Future<void> pressSystemBack(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('closing a tab before the active one keeps the same file active',
-      (tester) async {
-    await pumpEditor(tester, _FakeFileService());
-    await tester.tap(find.byTooltip('New file'));
-    await tester.pump();
-    await tester.tap(find.byTooltip('New file'));
-    await tester.pump();
+  testWidgets(
+    'closing a tab before the active one keeps the same file active',
+    (tester) async {
+      await pumpEditor(tester, _FakeFileService());
+      await tester.tap(find.byTooltip('New file'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New file'));
+      await tester.pump();
 
-    await tester.tap(find.text('untitled1.dart'));
-    await tester.pump();
-    expect(activeName(tester), 'untitled1.dart');
+      await tester.tap(find.text('untitled1.dart'));
+      await tester.pump();
+      expect(activeName(tester), 'untitled1.dart');
 
-    // Close main.dart, the tab to the left of the one being edited.
-    await tester.tap(find.byIcon(Icons.close).at(0));
-    await tester.pumpAndSettle();
+      // Close main.dart, the tab to the left of the one being edited.
+      await tester.tap(find.byIcon(Icons.close).at(0));
+      await tester.pumpAndSettle();
 
-    expect(activeName(tester), 'untitled1.dart',
-        reason: 'closing a tab to the left must not switch the editor');
-  });
+      expect(
+        activeName(tester),
+        'untitled1.dart',
+        reason: 'closing a tab to the left must not switch the editor',
+      );
+    },
+  );
 
-  testWidgets('closing the last tab leaves one empty file open', (tester) async {
+  testWidgets('closing the last tab leaves one empty file open', (
+    tester,
+  ) async {
     await pumpEditor(tester, _FakeFileService());
 
     await tester.tap(find.byIcon(Icons.close).at(0));
@@ -168,8 +174,9 @@ void main() {
     expect(bar.files.single.name, startsWith('untitled'));
   });
 
-  testWidgets('double-tapping close shows one dialog and closes one file',
-      (tester) async {
+  testWidgets('double-tapping close shows one dialog and closes one file', (
+    tester,
+  ) async {
     await pumpEditor(tester, _FakeFileService());
     await tester.enterText(find.byType(TextField), 'void main() {}\n// edited');
     await tester.pump();
@@ -186,20 +193,27 @@ void main() {
     tabBar.onClose(0);
     await tester.pumpAndSettle();
 
-    expect(find.byType(AlertDialog), findsOneWidget,
-        reason: 'the second tap must not stack another dialog');
+    expect(
+      find.byType(AlertDialog),
+      findsOneWidget,
+      reason: 'the second tap must not stack another dialog',
+    );
 
     await tester.tap(find.text('Discard'));
     await tester.pumpAndSettle();
 
     final afterClose = tester.widget<FileTabBar>(find.byType(FileTabBar));
-    expect(afterClose.files, hasLength(1),
-        reason: 'only the tab that was chosen may be closed');
+    expect(
+      afterClose.files,
+      hasLength(1),
+      reason: 'only the tab that was chosen may be closed',
+    );
     expect(afterClose.files.single.name, 'untitled1.dart');
   });
 
-  testWidgets('the back button asks before discarding unsaved edits',
-      (tester) async {
+  testWidgets('the back button asks before discarding unsaved edits', (
+    tester,
+  ) async {
     await pumpEditor(tester, _FakeFileService());
     await tester.enterText(find.byType(TextField), 'void main() {}\n// edited');
     await tester.pump();
@@ -213,30 +227,40 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Unsaved changes'), findsNothing);
-    expect(find.text('void main() {}\n// edited'), findsOneWidget,
-        reason: 'cancelling must leave the edits in place');
+    expect(
+      find.text('void main() {}\n// edited'),
+      findsOneWidget,
+      reason: 'cancelling must leave the edits in place',
+    );
   });
 
-  testWidgets('the back button is not blocked when nothing is unsaved',
-      (tester) async {
+  testWidgets('the back button is not blocked when nothing is unsaved', (
+    tester,
+  ) async {
     await pumpEditor(tester, _FakeFileService());
 
-    final popScope = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).first as PopScope;
+    final popScope =
+        tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).first
+            as PopScope;
     expect(popScope.canPop, isTrue);
   });
 
-  testWidgets('the back button is blocked while an edit is unsaved',
-      (tester) async {
+  testWidgets('the back button is blocked while an edit is unsaved', (
+    tester,
+  ) async {
     await pumpEditor(tester, _FakeFileService());
     await tester.enterText(find.byType(TextField), 'changed');
     await tester.pump();
 
-    final popScope = tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).first as PopScope;
+    final popScope =
+        tester.widgetList(find.byWidgetPredicate((w) => w is PopScope)).first
+            as PopScope;
     expect(popScope.canPop, isFalse);
   });
 
-  testWidgets('pausing the app writes dirty edits to the app-owned file',
-      (tester) async {
+  testWidgets('pausing the app writes dirty edits to the app-owned file', (
+    tester,
+  ) async {
     final service = _FakeFileService();
     await pumpEditor(tester, service);
     await tester.enterText(find.byType(TextField), 'void main() {}\n// edited');
@@ -256,12 +280,16 @@ void main() {
     expect(service.saves, hasLength(1));
     expect(service.saves.single.content, 'void main() {}\n// edited');
     expect(service.saves.single.path, endsWith('/dartia/main.dart'));
-    expect(find.text('main.dart •'), findsNothing,
-        reason: 'the tab is no longer dirty once the autosave landed');
+    expect(
+      find.text('main.dart •'),
+      findsNothing,
+      reason: 'the tab is no longer dirty once the autosave landed',
+    );
   });
 
-  testWidgets('Save writes to the path the app owns and clears the dot',
-      (tester) async {
+  testWidgets('Save writes to the path the app owns and clears the dot', (
+    tester,
+  ) async {
     final service = _FakeFileService(
       openResult: OpenedFile(
         name: 'notes.dart',
@@ -295,11 +323,12 @@ void main() {
     expect(find.byIcon(Icons.save_as), findsNothing);
   });
 
-  testWidgets('restores the open tabs and the caret from the last session',
-      (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/notes.dart': 'void main() {}\n// kept',
-    });
+  testWidgets('restores the open tabs and the caret from the last session', (
+    tester,
+  ) async {
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/notes.dart': 'void main() {}\n// kept'},
+    );
     final store = _FakeSessionStore(
       session: const Session(
         tabs: [
@@ -312,21 +341,30 @@ void main() {
     await pumpEditor(tester, service, sessionStore: store);
 
     final bar = tester.widget<FileTabBar>(find.byType(FileTabBar));
-    expect(bar.files, hasLength(1),
-        reason: 'the welcome tab is replaced by the restored session');
+    expect(
+      bar.files,
+      hasLength(1),
+      reason: 'the welcome tab is replaced by the restored session',
+    );
     expect(bar.files.single.name, 'notes.dart');
     expect(bar.files.single.path, '/app/documents/dartia/notes.dart');
     expect(bar.files.single.controller.text, 'void main() {}\n// kept');
-    expect(bar.files.single.controller.selection.baseOffset, 14,
-        reason: 'the caret goes back where it was left');
+    expect(
+      bar.files.single.controller.selection.baseOffset,
+      14,
+      reason: 'the caret goes back where it was left',
+    );
   });
 
-  testWidgets('a session whose file is gone falls back to the welcome tab',
-      (tester) async {
+  testWidgets('a session whose file is gone falls back to the welcome tab', (
+    tester,
+  ) async {
     final service = _FakeFileService();
     final store = _FakeSessionStore(
       session: const Session(
-        tabs: [SessionTab(path: '/app/documents/dartia/deleted.dart', cursor: 3)],
+        tabs: [
+          SessionTab(path: '/app/documents/dartia/deleted.dart', cursor: 3),
+        ],
         activeIndex: 0,
       ),
     );
@@ -349,21 +387,24 @@ void main() {
     expect(store.saved!.tabs.single.path, endsWith('/dartia/main.dart'));
   });
 
-  testWidgets('the keyboard is set up for code, not for prose',
-      (tester) async {
+  testWidgets('the keyboard is set up for code, not for prose', (tester) async {
     await pumpEditor(tester, _FakeFileService());
 
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.autocorrect, isFalse);
     expect(field.enableSuggestions, isFalse);
-    expect(field.smartQuotesType, SmartQuotesType.disabled,
-        reason: 'a smart quote breaks every Dart string it lands in');
+    expect(
+      field.smartQuotesType,
+      SmartQuotesType.disabled,
+      reason: 'a smart quote breaks every Dart string it lands in',
+    );
     expect(field.smartDashesType, SmartDashesType.disabled);
     expect(field.textCapitalization, TextCapitalization.none);
   });
 
-  testWidgets('Share writes the edit first and hands the file on',
-      (tester) async {
+  testWidgets('Share writes the edit first and hands the file on', (
+    tester,
+  ) async {
     final service = _FakeFileService();
     final exporter = _FakeExportService();
     await pumpEditor(tester, service, exportService: exporter);
@@ -373,8 +414,11 @@ void main() {
     await tester.tap(find.byTooltip('Share'));
     await tester.pumpAndSettle();
 
-    expect(service.saves, hasLength(1),
-        reason: 'what is shared is what is on screen, not the last saved text');
+    expect(
+      service.saves,
+      hasLength(1),
+      reason: 'what is shared is what is on screen, not the last saved text',
+    );
     expect(service.saves.single.content, 'void main() { print(2); }');
     expect(exporter.shared, hasLength(1));
     expect(exporter.shared.single.path, endsWith('/dartia/main.dart'));
@@ -382,9 +426,9 @@ void main() {
   });
 
   testWidgets('the files screen opens a stored file as a tab', (tester) async {
-    final service = _FakeFileService(stored: {
-      '/app/documents/dartia/old_work.dart': 'void main() {}\n',
-    });
+    final service = _FakeFileService(
+      stored: {'/app/documents/dartia/old_work.dart': 'void main() {}\n'},
+    );
     await pumpEditor(tester, service);
 
     await tester.tap(find.byTooltip('Files'));
@@ -401,7 +445,8 @@ void main() {
   testWidgets('Run shows what the program printed', (tester) async {
     final runner = cannedRunner(
       statusCode: 200,
-      body: '{"output":"hello from dartia\\n","error":"","status":"success",'
+      body:
+          '{"output":"hello from dartia\\n","error":"","status":"success",'
           '"exit_code":0,"truncated":false,"time":"0.35","memory":"220000"}',
     );
     await pumpEditor(tester, _FakeFileService(), dartRunner: runner);
@@ -417,7 +462,8 @@ void main() {
   testWidgets('Run shows a compile error and its exit code', (tester) async {
     final runner = cannedRunner(
       statusCode: 200,
-      body: '{"output":"","error":"code.dart:1:5: Error: expected ;",'
+      body:
+          '{"output":"","error":"code.dart:1:5: Error: expected ;",'
           '"status":"error","exit_code":254,"truncated":false,'
           '"time":"0.4","memory":"220000"}',
     );
@@ -426,14 +472,18 @@ void main() {
     await tester.tap(find.byTooltip('Run'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Compile error'), findsNWidgets(2),
-        reason: 'the status chip and the section heading both say it');
+    expect(
+      find.text('Compile error'),
+      findsNWidgets(2),
+      reason: 'the status chip and the section heading both say it',
+    );
     expect(find.text('code.dart:1:5: Error: expected ;'), findsOneWidget);
     expect(find.textContaining('exit 254'), findsOneWidget);
   });
 
-  testWidgets('Run says the hourly limit is used up instead of hanging',
-      (tester) async {
+  testWidgets('Run says the hourly limit is used up instead of hanging', (
+    tester,
+  ) async {
     final runner = cannedRunner(statusCode: 429, body: '');
     await pumpEditor(tester, _FakeFileService(), dartRunner: runner);
 
@@ -447,13 +497,15 @@ void main() {
 
   testWidgets('Run sends the buffer, not the last saved text', (tester) async {
     String? sent;
-    final runner = DartRunner(sender: (code, stdin) async {
-      sent = code;
-      return const RunHttpResponse(
-        statusCode: 200,
-        body: '{"status":"success","exit_code":0}',
-      );
-    });
+    final runner = DartRunner(
+      sender: (code, stdin) async {
+        sent = code;
+        return const RunHttpResponse(
+          statusCode: 200,
+          body: '{"status":"success","exit_code":0}',
+        );
+      },
+    );
     await pumpEditor(tester, _FakeFileService(), dartRunner: runner);
 
     await tester.enterText(find.byType(TextField), 'void main() { print(7); }');

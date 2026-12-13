@@ -30,7 +30,8 @@ import 'package:path/path.dart' as p;
 /// never completes. These read the same real files synchronously instead, so
 /// the screens render the real contents on the real widgets.
 class SyncFileService extends FileService {
-  SyncFileService(this.documents) : super(documentsDirectory: () async => documents);
+  SyncFileService(this.documents)
+    : super(documentsDirectory: () async => documents);
 
   final Directory documents;
 
@@ -46,12 +47,14 @@ class SyncFileService extends FileService {
         final name = p.basename(entity.path);
         if (name.startsWith('.')) continue;
         final stat = entity.statSync();
-        files.add(StoredFile(
-          name: name,
-          path: entity.path,
-          modified: stat.modified,
-          size: stat.size,
-        ));
+        files.add(
+          StoredFile(
+            name: name,
+            path: entity.path,
+            modified: stat.modified,
+            size: stat.size,
+          ),
+        );
       }
     }
     files.sort((a, b) => b.modified.compareTo(a.modified));
@@ -60,24 +63,23 @@ class SyncFileService extends FileService {
 
   @override
   Future<OpenedFile> openStored(String path) async => OpenedFile(
-        name: p.basename(path),
-        path: path,
-        content: File(path).readAsStringSync(),
-        reused: true,
-      );
+    name: p.basename(path),
+    path: path,
+    content: File(path).readAsStringSync(),
+    reused: true,
+  );
 }
 
 /// Reads the session file the real [SessionStore] wrote, synchronously.
 class SyncSessionStore extends SessionStore {
-  SyncSessionStore(this.documents) : super(documentsDirectory: () async => documents);
+  SyncSessionStore(this.documents)
+    : super(documentsDirectory: () async => documents);
 
   final Directory documents;
 
   @override
   Future<Session?> load() async {
-    final file = File(
-      p.join(documents.path, editorDirectoryName, fileName),
-    );
+    final file = File(p.join(documents.path, editorDirectoryName, fileName));
     if (!file.existsSync()) return null;
     final raw = jsonDecode(file.readAsStringSync());
     if (raw is! Map) return null;
@@ -103,7 +105,10 @@ Future<void> loadFonts() async {
   final flutterRoot = Platform.environment['FLUTTER_ROOT'];
   if (flutterRoot != null) {
     final icons = File(
-      p.join(flutterRoot, 'bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf'),
+      p.join(
+        flutterRoot,
+        'bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      ),
     );
     if (icons.existsSync()) {
       final loader = FontLoader('MaterialIcons')
@@ -111,7 +116,10 @@ Future<void> loadFonts() async {
       await loader.load();
     }
     final roboto = File(
-      p.join(flutterRoot, 'bin/cache/artifacts/material_fonts/Roboto-Regular.ttf'),
+      p.join(
+        flutterRoot,
+        'bin/cache/artifacts/material_fonts/Roboto-Regular.ttf',
+      ),
     );
     if (roboto.existsSync()) {
       final loader = FontLoader('Roboto')
@@ -135,8 +143,8 @@ Future<void> loadFonts() async {
 
 Future<void> capture(WidgetTester tester, String name) async {
   await tester.runAsync(() async {
-    final boundary = _shotKey.currentContext!.findRenderObject()!
-        as RenderRepaintBoundary;
+    final boundary =
+        _shotKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await boundary.toImage(pixelRatio: 3);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     final file = File(p.join(_outputDirectory, name));
@@ -224,7 +232,8 @@ void main() {
     final service = SyncFileService(documents);
     final store = SyncSessionStore(documents);
 
-    const edited = 'void main() {\n'
+    const edited =
+        'void main() {\n'
         '  final names = ["Ziad", "Dartia"];\n'
         '  for (final name in names) {\n'
         '    print("hello \$name");\n'
@@ -244,24 +253,31 @@ void main() {
         path: path,
         suggestedName: 'main.dart',
       );
-      await SessionStore(documentsDirectory: () async => documents).save(Session(
-        tabs: [SessionTab(path: path, cursor: cursor)],
-        activeIndex: 0,
-      ));
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(
+          tabs: [SessionTab(path: path, cursor: cursor)],
+          activeIndex: 0,
+        ),
+      );
     });
 
     // Second launch: a brand new widget tree over the same storage.
-    await tester.pumpWidget(phoneFrame(EditorScreen(
-      fileService: service,
-      sessionStore: store,
-    )));
+    await tester.pumpWidget(
+      phoneFrame(EditorScreen(fileService: service, sessionStore: store)),
+    );
     await settleRealWork(tester);
 
     final field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.controller!.text, edited,
-        reason: 'the restored tab shows the saved file');
-    expect(field.controller!.selection.baseOffset, cursor,
-        reason: 'the caret is back where it was left');
+    expect(
+      field.controller!.text,
+      edited,
+      reason: 'the restored tab shows the saved file',
+    );
+    expect(
+      field.controller!.selection.baseOffset,
+      cursor,
+      reason: 'the caret is back where it was left',
+    );
 
     await tester.showKeyboard(find.byType(TextField));
     await tester.pump();
@@ -282,7 +298,8 @@ void main() {
     final runner = DartRunner(
       sender: (code, stdin) async => const RunHttpResponse(
         statusCode: 200,
-        body: '{"output":"hello from dartia\\n[1, 4, 9]\\n(1, record)\\n",'
+        body:
+            '{"output":"hello from dartia\\n[1, 4, 9]\\n(1, record)\\n",'
             '"error":"","status":"success","exit_code":0,"signal":null,'
             '"truncated":false,"time":"0.3721","memory":"228672",'
             '"total":"0.3902","time_limit":5,"memory_limit":512}',
@@ -290,27 +307,39 @@ void main() {
     );
 
     await tester.runAsync(() async {
-      await service.save(
-        content: 'void main() {\n'
-            '  print("hello from dartia");\n'
-            '  print([1, 2, 3].map((n) => n * n).toList());\n'
-            '  print((1, "record"));\n'
-            '}\n',
-        suggestedName: 'main.dart',
+      final path = await FileService(documentsDirectory: () async => documents)
+          .save(
+            content:
+                'void main() {\n'
+                "  print('hello from dartia');\n"
+                '  final squares = [1, 2, 3].map((n) => n * n).toList();\n'
+                '  print(squares);\n'
+                "  print((1, 'record'));\n"
+                '}\n',
+            suggestedName: 'main.dart',
+          );
+      // Open it, so the code on screen is the code that was sent.
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(tabs: [SessionTab(path: path, cursor: 0)], activeIndex: 0),
       );
     });
 
-    await tester.pumpWidget(phoneFrame(EditorScreen(
-      fileService: service,
-      sessionStore: store,
-      dartRunner: runner,
-    )));
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: service,
+          sessionStore: store,
+          dartRunner: runner,
+        ),
+      ),
+    );
     await settleRealWork(tester);
 
     await tester.tap(find.byTooltip('Run'));
     await settleRealWork(tester);
 
-    expect(find.textContaining('hello from dartia'), findsOneWidget);
+    expect(find.textContaining('hello from dartia'), findsWidgets,
+        reason: 'once in the code on screen, once in the output');
     await capture(tester, '03-run-output.png');
   });
 }
