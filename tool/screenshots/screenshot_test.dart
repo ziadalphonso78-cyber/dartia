@@ -472,7 +472,13 @@ void main() {
 
     await tester.tap(find.byTooltip('Find in file'));
     await settleRealWork(tester);
-    await tester.enterText(find.byType(TextField).last, 'print');
+    await tester.enterText(
+      find.ancestor(
+        of: find.text('Find in file'),
+        matching: find.byType(TextField),
+      ),
+      'print',
+    );
     await settleRealWork(tester);
 
     expect(find.text('1/2'), findsOneWidget);
@@ -739,6 +745,120 @@ void main() {
 
     expect(find.text('Write over the original?'), findsOneWidget);
     await capture(tester, '18-save-question.png');
+  });
+
+  // ---- 0.5.0 ----
+
+  testWidgets('the matching bracket is highlighted', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(
+      tester,
+      documents,
+      'void main() {\n'
+      '  final names = ["Ziad", "Dartia"];\n'
+      '  for (final name in names) {\n'
+      '    print("hello \$name");\n'
+      '  }\n'
+      '}\n',
+    );
+
+    // Caret right after the opening brace of the for loop: that brace and its
+    // partner get a background.
+    final field = tester.widget<TextField>(find.byType(TextField));
+    final text = field.controller!.text;
+    field.controller!.selection = TextSelection.collapsed(
+      offset: text.indexOf('for (') + 'for (final name in names) {'.length,
+    );
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(find.byType(TextField));
+    await settleRealWork(tester);
+
+    await capture(tester, '19-matching-bracket.png');
+  });
+
+  testWidgets('find and replace', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(
+      tester,
+      documents,
+      'void main() {\n  print(1);\n  print(2);\n  print(3);\n}\n',
+    );
+
+    await tester.tap(find.byTooltip('Find in file'));
+    await settleRealWork(tester);
+    await tester.enterText(
+      find.ancestor(
+        of: find.text('Find in file'),
+        matching: find.byType(TextField),
+      ),
+      'print',
+    );
+    await settleRealWork(tester);
+    await tester.enterText(
+      find.ancestor(
+        of: find.text('Replace with'),
+        matching: find.byType(TextField),
+      ),
+      'write',
+    );
+    await settleRealWork(tester);
+
+    expect(find.text('1/3'), findsOneWidget);
+    await capture(tester, '20-find-replace.png');
+  });
+
+  testWidgets('a folded block', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(
+      tester,
+      documents,
+      'void main() {\n'
+      '  final names = ["Ziad", "Dartia"];\n'
+      '  for (final name in names) {\n'
+      '    print("hello \$name");\n'
+      '    print(name.length);\n'
+      '  }\n'
+      '}\n',
+    );
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    field.controller!.selection = TextSelection.collapsed(
+      offset: field.controller!.text.indexOf('print("hello'),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Fold block'));
+    await settleRealWork(tester);
+
+    expect(find.text('Folded · tap to unfold'), findsOneWidget);
+    await capture(tester, '21-folded.png');
+  });
+
+  testWidgets('the snippet list', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openEditor(tester, documents, 'void main() {\n  \n}\n');
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Snippets…'));
+    await settleRealWork(tester);
+
+    expect(find.text('for in'), findsOneWidget);
+    await capture(tester, '22-snippets.png');
   });
 
   testWidgets('rename dialog', (tester) async {

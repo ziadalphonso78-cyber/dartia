@@ -6,9 +6,17 @@ import 'package:material_ui/material_ui.dart';
 /// underscore and the dollar sign behind one or two layout switches, and Dart
 /// code is made of them.
 class SymbolBar extends StatelessWidget {
-  const SymbolBar({super.key, required this.onInsert});
+  const SymbolBar({
+    super.key,
+    required this.onInsert,
+    required this.onSnippets,
+  });
 
   final ValueChanged<String> onInsert;
+
+  /// Opens the snippet list. A snippet is more than a character, so it is not
+  /// one of [keys]: it needs its own button.
+  final VoidCallback onSnippets;
 
   /// The label on the key, and the text it puts into the buffer. Tab inserts
   /// two spaces, which is what the editor's indentation uses.
@@ -40,9 +48,21 @@ class SymbolBar extends StatelessWidget {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-        itemCount: keys.length,
+        itemCount: keys.length + 1,
         separatorBuilder: (_, __) => const SizedBox(width: 4),
         itemBuilder: (context, index) {
+          if (index == keys.length) {
+            return OutlinedButton.icon(
+              onPressed: onSnippets,
+              icon: const Icon(Icons.notes, size: 16),
+              label: const Text('Snippets'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(42, 34),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                textStyle: const TextStyle(fontSize: 12),
+              ),
+            );
+          }
           final (label, text) = keys[index];
           return OutlinedButton(
             onPressed: () => onInsert(text),

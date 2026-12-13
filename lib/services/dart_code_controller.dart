@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'bracket_matcher.dart';
 import 'dart_syntax_highlighter.dart';
 
 /// A [TextEditingController] that paints Dart syntax highlighting instead
@@ -23,7 +24,12 @@ class DartCodeController extends TextEditingController {
     // Delegate to the tokenizer; withComposing (IME composing region
     // underline) isn't specially highlighted here to keep things simple,
     // but the base TextStyle is still applied by the framework.
-    final highlighted = _highlighter.build(text);
+    // The bracket at the caret and its partner are painted by the same span
+    // builder, so they keep their token colours and only gain a background.
+    final highlighted = _highlighter.build(
+      text,
+      highlightOffsets: matchingBrackets(text, selection.baseOffset),
+    );
     if (style == null) return highlighted;
     return TextSpan(style: style, children: [highlighted]);
   }
