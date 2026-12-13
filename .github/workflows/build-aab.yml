@@ -121,27 +121,22 @@ jobs:
           } > build/aab-verification.txt
           cat build/aab-verification.txt
 
-      # Same assertion for the APK. keytool reads the v1 signature inside the
-      # APK; apksigner is the fallback for an APK signed with v2 only.
+      # Same assertion for the APK, through apksigner: it reads the v2/v3
+      # signature the way Android does, and its output is a plain hex digest.
       - name: Verify the APK is signed with the upload key
         run: |
           set -euo pipefail
           APK=build/app/outputs/flutter-apk/app-release.apk
-          EXPECTED="63:FF:4B:E0:7A:8B:8B:3C:DA:2E:D4:EF:7C:9A:E4:E2:4C:45:F8:FC:16:F1:CB:0B:1E:35:0E:FC:34:1D:5F:52"
+          EXPECTED="63FF4BE07A8B8B3CDA2ED4EF7C9AE4E24C45F8FC16F1CB0B1E350EFC341D5F52"
           ls -l "$APK"
-          if keytool -printcert -jarfile "$APK" > /tmp/apk-cert.txt 2>/dev/null; then
-            echo "read the APK signature with keytool"
-          else
-            APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}" -name apksigner -type f 2>/dev/null | sort -V | tail -1)
-            if [ -z "$APKSIGNER" ]; then
-              echo "::error::Neither keytool nor apksigner could read the APK signature."
-              exit 1
-            fi
-            echo "read the APK signature with $APKSIGNER"
-            "$APKSIGNER" verify --print-certs "$APK" > /tmp/apk-cert.txt
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}" -name apksigner -type f 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in the Android SDK."
+            exit 1
           fi
-          cat /tmp/apk-cert.txt
-          ACTUAL=$(grep -m1 -iE 'SHA-?256' /tmp/apk-cert.txt | sed -E 's/.*SHA-?256[^:]*:[[:space:]]*//' | tr -d '[:space:]' | tr 'a-f' 'A-F')
+          echo "using $APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/apk-certs.txt
+          ACTUAL=$("$APKSIGNER" verify --print-certs "$APK" | grep -i 'SHA-256 digest' | head -1 | sed 's/.*SHA-256 digest: *//' | tr -d ':' | tr -d '[:space:]' | tr 'a-f' 'A-F')
           echo "APK signing certificate SHA-256: $ACTUAL"
           echo "expected upload key SHA-256:      $EXPECTED"
           if [ "$ACTUAL" != "$EXPECTED" ]; then
