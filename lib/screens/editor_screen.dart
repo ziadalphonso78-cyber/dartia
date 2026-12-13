@@ -995,7 +995,9 @@ class _EditorScreenState extends State<EditorScreen>
               ListTile(
                 title: Text(snippet.label),
                 subtitle: Text(
-                  snippet.body.split('\n').first,
+                  // The expanded first line, not the raw template: the
+                  // placeholders are for the buffer, not for the list.
+                  expandSnippet(snippet.body).text.split('\n').first,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontFamily: 'monospace', fontSize: 12),

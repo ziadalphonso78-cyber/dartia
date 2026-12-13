@@ -39,6 +39,40 @@ That is still true for everything the app creates itself, and for
 the exception: it is edited through its own URI, in place, with the original
 document as the file that gets written (see 0.4.0 below).
 
+## 0.5.0: the editing aids a phone keyboard needs
+
+- **Closing brackets and quotes come in pairs.** Typing `(`, `[`, `{`, `"` or
+  `'` inserts the pair with the caret in the middle, typing the closer when it
+  is already there steps over it, and typing a pair over a selection wraps the
+  selection instead of replacing it. A quote in the middle of a word stays an
+  apostrophe.
+- **The bracket at the caret and its partner are highlighted**, so a block's
+  ends are visible without counting. Brackets inside strings and comments are
+  ignored, so a `{` in a string never matches a real one.
+- **Find and replace**: the find bar gained a replacement row with *Replace*
+  (the match the editor is on) and *Replace all* (every match, ignoring case,
+  and it says how many it changed).
+- **Code folding**: *Fold block* hides the body of the block the caret is in
+  behind a `⋯ n lines ⋯` marker. A folded tab is read-only, and every save,
+  share or run unfolds first, so a marker can never reach a file. A bar above
+  the code says the tab is folded and unfolds it on a tap.
+- **Snippets**: twelve ready pieces of Dart (main, class, function, if, else,
+  for, for in, while, try, switch, list, map) from the file menu or the
+  Snippets button at the end of the symbol bar. The first placeholder is
+  selected after insertion, so typing replaces it.
+
+### Why diagnostics are not in this build
+
+`package:analyzer` does work in this app: a probe branch (`analyzer-probe`)
+analyzed a Dart file, reported `undefined_unqualified_name_read` at the right
+offset and resolved a go-to-definition target. It cost +8.8 MB on the APK
+artifact (+36%) and about 2.9 s for the first analysis on a desktop VM.
+
+But the analyzer needs a real Dart SDK on disk, and a shipped app has none:
+without one it throws `PathNotFoundException` immediately. Shipping the SDK's
+`lib` is 93 MB. So type-aware diagnostics wait for a decision between shipping
+that weight, analyzing on a server, or writing a small linter of our own.
+
 ## 0.4.0: editing the file where the user keeps it
 
 Until 0.3.1 the editor only ever wrote its own copies: opening a file from the
@@ -314,8 +348,9 @@ no iOS download for Dartia.
 - **The highlighter is regex-based**, so string interpolation and nested block
   comments are approximate, and a keyword followed by `(` is coloured as a
   function call.
-- **Find has no replace**, and it does not highlight every match at once.
-- **No bracket matching**, and Format is not `dart format`.
+- **Find highlights the match it jumps to**, not every match at once.
+- **Format is not `dart format`**, and there is no bracket auto-completion of
+  identifiers (only the brackets themselves close).
 
 ## Not in this build
 
