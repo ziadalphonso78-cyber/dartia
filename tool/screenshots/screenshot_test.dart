@@ -20,6 +20,8 @@ import 'package:dart_code_editor/screens/files_screen.dart';
 import 'package:dart_code_editor/screens/terminal_screen.dart';
 import 'package:dart_code_editor/services/dart_runner.dart';
 import 'package:dart_code_editor/services/editor_settings.dart';
+import 'package:dart_code_editor/services/project_bundler.dart';
+import 'package:dart_code_editor/services/project_source.dart';
 import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/saf_service.dart';
 import 'package:dart_code_editor/services/storage_access.dart';
@@ -1071,7 +1073,7 @@ void main() {
           "String helper() => 'from module';\n",
     );
 
-    await tester.tap(find.byTooltip('Problems'));
+    await tester.tap(find.byIcon(Icons.rule));
     await settleRealWork(tester);
 
     expect(find.text('Problems'), findsWidgets);
@@ -1115,10 +1117,7 @@ void main() {
     await tester.tap(find.byTooltip('Run'));
     await settleRealWork(tester);
 
-    expect(
-      find.textContaining('could not be put into one file'),
-      findsOneWidget,
-    );
+    expect(find.text('Nothing was sent'), findsOneWidget);
     expect(
       find.textContaining('"missing" is not declared in module.dart'),
       findsOneWidget,
@@ -1344,5 +1343,201 @@ void main() {
     expect(find.text('module.dart'), findsOneWidget);
     expect(find.text('bin'), findsOneWidget);
     await capture(tester, '29-folder-picker.png');
+  });
+
+  /// Opens the editor on a document that lives in a real folder on disk, with
+  /// "All files access" on, so the project's imports are read from the folder
+  /// the way they are on a phone.
+  Future<ShotSafService> openFolderProject(
+    WidgetTester tester,
+    Directory documents,
+    Map<String, String> files, {
+    String entry = 'main.dart',
+    DartRunner? runner,
+  }) async {
+    final folder = Directory(p.join(documents.path, 'projects', 'notes'))
+      ..createSync(recursive: true);
+    for (final file in files.entries) {
+      final target = File(p.join(folder.path, file.key));
+      target.parent.createSync(recursive: true);
+      target.writeAsStringSync(file.value);
+    }
+    final uri =
+        'content://com.android.externalstorage.documents/document/'
+        'primary%3Aprojects%2Fnotes%2F${Uri.encodeComponent(entry)}';
+    final saf = ShotSafService(
+      {uri: File(p.join(folder.path, entry)).readAsStringSync()},
+      allFiles: true,
+      realPaths: {uri: p.join(folder.path, entry)},
+      documentIds: {uri: 'primary:projects/notes/$entry'},
+    );
+    await seedScratchTab(tester, documents);
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(const EditorSettings()),
+          safService: saf,
+          storageAccess: StorageAccess(saf: saf),
+          dartRunner: runner,
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Open a file anywhere…'));
+    await settleRealWork(tester);
+    return saf;
+  }
+
+  testWidgets('module errors, grouped by file and by project', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await openFolderProject(tester, documents, <String, String>{
+      'main.dart':
+          "import 'lib/app.dart';\n"
+          "import 'missing.dart';\n"
+          '\n'
+          'void main() {\n'
+          '  print(run());\n'
+          '}\n',
+      'lib/app.dart': "import '../main.dart';\n\nString run() => 'hi';\n",
+      'piece.dart': "part of 'main.dart';\n\nString extra() => 'x';\n",
+    });
+
+    // Opening the panel reads the project from the folder, and a widget test
+    // fakes time, so the read only completes inside runAsync.
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.rule));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('Problems'), findsWidgets);
+    expect(find.textContaining('main.dart'), findsWidgets);
+    expect(find.textContaining('Project'), findsWidgets);
+    await capture(tester, '30-module-errors.png');
+  });
+
+  testWidgets('a run stopped by a module error, with the path', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    var sent = false;
+    final runner = DartRunner(
+      sender: (code, stdin) async {
+        sent = true;
+        return const RunHttpResponse(statusCode: 200, body: '{}');
+      },
+    );
+    await openFolderProject(tester, documents, <String, String>{
+      'main.dart':
+          "import 'lib/app.dart';\n\nvoid main() {\n  print(run());\n}\n",
+      'lib/app.dart': "import 'module.dart';\n\nString run() => greet();\n",
+    }, runner: runner);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Run'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    });
+    await tester.pumpAndSettle();
+
+    expect(sent, isFalse);
+    expect(find.text('Nothing was sent'), findsOneWidget);
+    expect(
+      find.textContaining('main.dart -> lib/app.dart -> lib/module.dart'),
+      findsOneWidget,
+    );
+    await capture(tester, '31-run-blocked-module.png');
+  });
+
+  testWidgets('a compiler error inside an imported file', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    const mainCode =
+        "import 'module.dart';\n\nvoid main() {\n  print(greet());\n}\n";
+    const moduleCode =
+        "String greet() {\n  return 'Hello, \$undefinedName';\n}\n";
+
+    // The service compiles one merged file called code.dart, so the error it
+    // reports carries the line of the merged text. Work that line out from the
+    // real bundle, so the shot shows the mapping the app really does.
+    final bundle = bundleProject(
+      const ProjectSource(
+        entryName: 'main.dart',
+        files: <String, ProjectFile>{
+          'module.dart': ProjectFile(path: 'module.dart', content: moduleCode),
+          'main.dart': ProjectFile(path: 'main.dart', content: mainCode),
+        },
+      ),
+    );
+    final mergedLines = bundle.code.split('\n');
+    final mergedLine = mergedLines.indexWhere(
+      (line) => line.contains('undefinedName'),
+    );
+    expect(mergedLine, greaterThan(0));
+
+    final errorText =
+        'code.dart:${mergedLine + 1}:10: Error: Undefined name '
+        "'undefinedName'.\n";
+    final runner = DartRunner(
+      sender: (code, stdin) async => RunHttpResponse(
+        statusCode: 200,
+        body: jsonEncode(<String, Object?>{
+          'output': '',
+          'error': errorText,
+          'status': 'error',
+          'exit_code': 254,
+          'signal': null,
+          'truncated': false,
+          'time': '0.3',
+          'memory': '120000',
+          'total': '0.4',
+          'time_limit': 5,
+          'memory_limit': 512,
+        }),
+      ),
+    );
+    await openFolderProject(tester, documents, <String, String>{
+      'main.dart': mainCode,
+      'module.dart': moduleCode,
+    }, runner: runner);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Run'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close').last);
+    await settleRealWork(tester);
+
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.rule));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('from the last run'), findsWidgets);
+    expect(find.textContaining('undefinedName'), findsWidgets);
+    await capture(tester, '32-compiler-error.png');
+
+    // A tap on the finding opens the file it is in, at the line.
+    await tester.runAsync(() async {
+      await tester.tap(find.textContaining("Undefined name 'undefinedName'"));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+
+    await capture(tester, '33-finding-opens-line.png');
+    expect(find.text('module.dart'), findsWidgets);
+    expect(find.textContaining('read only'), findsWidgets);
   });
 }

@@ -36,6 +36,7 @@ class DuplicateTopLevelNameRule extends LintRule {
               'run merges the files into one library, where a name can only be '
               'declared once; rename one of them.',
           severity: LintSeverity.error,
+          blocksRun: true,
         ),
       );
     }

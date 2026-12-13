@@ -6,7 +6,7 @@ import 'package:dart_code_editor/lint/rules.dart';
 import 'package:dart_code_editor/lint/rules/duplicate_top_level_name.dart';
 import 'package:dart_code_editor/lint/rules/missing_semicolon.dart';
 import 'package:dart_code_editor/lint/rules/unbalanced_brackets.dart';
-import 'package:dart_code_editor/lint/rules/unresolved_import.dart';
+import 'package:dart_code_editor/lint/rules/missing_module.dart';
 import 'package:dart_code_editor/lint/rules/unused_import.dart';
 import 'package:dart_code_editor/lint/rules/unused_variable.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,8 +103,8 @@ void main() {
     });
   });
 
-  group('unresolved-import', () {
-    const rule = UnresolvedImportRule();
+  group('missing-module', () {
+    const rule = MissingModuleRule();
 
     test('finds an import of a file that is not in the project', () {
       final findings = findingsFrom(rule, <String, String>{
@@ -113,6 +113,8 @@ void main() {
       expect(findings.length, 1);
       expect(findings.single.line, 1);
       expect(findings.single.message.contains('module.dart'), isTrue);
+      expect(findings.single.blocksRun, isTrue);
+      expect(findings.single.message.contains('main.dart -> module.dart'), isTrue);
     });
 
     test('says nothing when the file is there', () {

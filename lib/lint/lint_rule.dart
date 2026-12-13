@@ -19,6 +19,11 @@ abstract class LintRule {
   /// One line saying what this rule looks for.
   String get description;
 
+  /// True when the rule answers a question about the project as a whole, such
+  /// as which files import each other in a loop. It then runs once instead of
+  /// once per file, and [check] is given the entry file.
+  bool get projectWide => false;
+
   /// Every finding this rule has for [file], which may look at [project] to
   /// compare against the other files.
   List<LintFinding> check(LintFile file, LintProject project);
