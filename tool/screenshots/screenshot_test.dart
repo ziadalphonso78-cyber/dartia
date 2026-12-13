@@ -22,6 +22,7 @@ import 'package:dart_code_editor/services/dart_runner.dart';
 import 'package:dart_code_editor/services/editor_settings.dart';
 import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/saf_service.dart';
+import 'package:dart_code_editor/services/storage_access.dart';
 import 'package:dart_code_editor/services/session_store.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -130,6 +131,80 @@ class FixedSafService extends SafService {
 
   @override
   Future<void> releasePermission(String uri) async {}
+}
+
+/// A device whose answers the shot decides: whether "All files access" is on,
+/// which real path a document has, and what a granted folder holds.
+class ShotSafService extends FixedSafService {
+  ShotSafService(
+    super.documents, {
+    this.allFiles = false,
+    this.realPaths = const <String, String>{},
+    this.trees = const <String, SafTree>{},
+    this.documentIds = const <String, String>{},
+    this.folders = const <String, List<SafEntry>>{},
+    this.treeToGrant,
+  });
+
+  final bool allFiles;
+  final Map<String, String> realPaths;
+  final Map<String, SafTree> trees;
+  final Map<String, String> documentIds;
+  final Map<String, List<SafEntry>> folders;
+  final SafTree? treeToGrant;
+
+  bool settingsOpened = false;
+
+  /// The picker answers with the one document this shot is about.
+  @override
+  Future<SafDocument?> open() async {
+    if (documents.isEmpty) return null;
+    final uri = documents.keys.first;
+    return SafDocument(
+      uri: uri,
+      // The device reports the document's display name; the URI only holds the
+      // encoded path, so this is what Android would answer.
+      name: p.basename(Uri.decodeComponent(uri)),
+      content: documents[uri] ?? '',
+    );
+  }
+
+  @override
+  Future<bool> allFilesAccess() async => allFiles;
+
+  @override
+  Future<bool> openAllFilesSettings() async {
+    settingsOpened = true;
+    return true;
+  }
+
+  @override
+  Future<String?> realPath(String uri) async => realPaths[uri];
+
+  @override
+  Future<SafTree?> treeFor(String uri) async => trees[uri];
+
+  @override
+  Future<SafTree?> openTree({String? nearUri}) async => treeToGrant;
+
+  @override
+  Future<SafDocumentInfo?> documentInfo(String uri) async {
+    final id = documentIds[uri];
+    if (id == null) return null;
+    return SafDocumentInfo(
+      uri: uri,
+      documentId: id,
+      name: p.basename(id),
+      lastModified: 0,
+      size: 0,
+    );
+  }
+
+  @override
+  Future<List<SafEntry>> children({
+    required String treeUri,
+    String? documentId,
+  }) async => folders[documentId ?? ''] ?? const <SafEntry>[];
 }
 
 /// Hands back a settings state the shot is about, instead of reading the disk.
@@ -1050,5 +1125,224 @@ void main() {
     );
     expect(sent, isFalse, reason: 'nothing was sent to the service');
     await capture(tester, '25-run-blocked.png');
+  });
+
+  /// Starts the editor on one app file, so the outside document that opens
+  /// next is a second tab with a different name.
+  Future<void> seedScratchTab(WidgetTester tester, Directory documents) async {
+    await tester.runAsync(() async {
+      final service = FileService(documentsDirectory: () async => documents);
+      final path = await service.save(
+        content: '// scratch\nvoid main() {}\n',
+        suggestedName: 'scratch.dart',
+      );
+      await SessionStore(documentsDirectory: () async => documents).save(
+        Session(tabs: [SessionTab(path: path, cursor: 0)], activeIndex: 0),
+      );
+    });
+  }
+
+  testWidgets('files access', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    final saf = ShotSafService(const <String, String>{});
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(const EditorSettings()),
+          safService: saf,
+          storageAccess: StorageAccess(saf: saf),
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Files access…'));
+    await settleRealWork(tester);
+
+    expect(find.text('Files access'), findsWidgets);
+    expect(find.textContaining('Google Play does not grant it'), findsOneWidget);
+    await capture(tester, '26-files-access.png');
+  });
+
+  testWidgets('the one-time offer to read the folder', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    const uri = 'content://com.android.externalstorage.documents/document/'
+        'primary%3Aprojects%2Fnotes%2Fmain.dart';
+    final saf = ShotSafService(
+      {
+        uri: "import 'module.dart';\n\nvoid main() {\n  print(greet());\n}\n",
+      },
+      documentIds: const {uri: 'primary:projects/notes/main.dart'},
+    );
+    await seedScratchTab(tester, documents);
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(const EditorSettings()),
+          safService: saf,
+          storageAccess: StorageAccess(saf: saf),
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Open a file anywhere…'));
+    await settleRealWork(tester);
+    expect(find.text('main.dart'), findsWidgets);
+
+    await tester.tap(find.byTooltip('Run'));
+    await settleRealWork(tester);
+
+    expect(find.text('Read the files this one imports'), findsOneWidget);
+    await capture(tester, '27-folder-offer.png');
+  });
+
+  testWidgets('a project read from the folder it lives in', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    final folder = Directory(p.join(documents.path, 'projects', 'notes'))
+      ..createSync(recursive: true);
+    File(p.join(folder.path, 'main.dart')).writeAsStringSync(
+      "import 'module.dart' as m;\n\nvoid main() {\n"
+      "  print(m.greet('Ziad'));\n}\n",
+    );
+    File(p.join(folder.path, 'module.dart')).writeAsStringSync(
+      "String greet(String name) {\n  return 'Hello, \$name';\n}\n",
+    );
+
+    const uri = 'content://com.android.externalstorage.documents/document/'
+        'primary%3Aprojects%2Fnotes%2Fmain.dart';
+    final saf = ShotSafService(
+      {uri: File(p.join(folder.path, 'main.dart')).readAsStringSync()},
+      allFiles: true,
+      realPaths: {uri: p.join(folder.path, 'main.dart')},
+      documentIds: const {uri: 'primary:projects/notes/main.dart'},
+    );
+    // The answer below is a real one, recorded from the service on 13 Dec 2026
+    // for exactly this program.
+    final runner = DartRunner(
+      sender: (code, stdin) async => const RunHttpResponse(
+        statusCode: 200,
+        body:
+            '{"output":"Hello, Ziad\\n","error":"","status":"success",'
+            '"exit_code":0,"signal":null,"truncated":false,"time":"0.4123",'
+            '"memory":"221004","total":"0.44","time_limit":5,'
+            '"memory_limit":512}',
+      ),
+    );
+
+    await seedScratchTab(tester, documents);
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(const EditorSettings(wordWrap: true)),
+          safService: saf,
+          storageAccess: StorageAccess(saf: saf),
+          dartRunner: runner,
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Open a file anywhere…'));
+    await settleRealWork(tester);
+
+    // The project's files are read from the real disk, and a widget test fakes
+    // time: the read only completes inside runAsync.
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Run'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    });
+    await tester.pumpAndSettle();
+
+    await capture(tester, '28-external-project-run.png');
+    expect(find.text('Hello, Ziad\n'), findsOneWidget);
+    expect(find.textContaining('2 files'), findsWidgets);
+  });
+
+  testWidgets('picking a file inside a granted folder', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    const tree = SafTree(
+      uri: 'content://com.android.externalstorage.documents/tree/'
+          'primary%3Aprojects',
+      documentId: 'primary:projects',
+      name: 'projects',
+    );
+    final saf = ShotSafService(
+      const <String, String>{},
+      treeToGrant: tree,
+      folders: const {
+        'primary:projects': <SafEntry>[
+          SafEntry(
+            name: 'bin',
+            uri: 'content://doc/bin',
+            documentId: 'primary:projects/bin',
+            isDirectory: true,
+            lastModified: 0,
+            size: 0,
+          ),
+          SafEntry(
+            name: 'main.dart',
+            uri: 'content://doc/main',
+            documentId: 'primary:projects/main.dart',
+            isDirectory: false,
+            lastModified: 0,
+            size: 812,
+          ),
+          SafEntry(
+            name: 'module.dart',
+            uri: 'content://doc/module',
+            documentId: 'primary:projects/module.dart',
+            isDirectory: false,
+            lastModified: 0,
+            size: 640,
+          ),
+        ],
+      },
+    );
+    await tester.pumpWidget(
+      phoneFrame(
+        EditorScreen(
+          fileService: SyncFileService(documents),
+          sessionStore: SyncSessionStore(documents),
+          settingsStore: FixedSettingsStore(const EditorSettings()),
+          safService: saf,
+          storageAccess: StorageAccess(saf: saf),
+        ),
+      ),
+    );
+    await settleRealWork(tester);
+
+    await tester.tap(find.byTooltip('File'));
+    await settleRealWork(tester);
+    await tester.tap(find.text('Open a folder…'));
+    await settleRealWork(tester);
+
+    expect(find.text('module.dart'), findsOneWidget);
+    expect(find.text('bin'), findsOneWidget);
+    await capture(tester, '29-folder-picker.png');
   });
 }

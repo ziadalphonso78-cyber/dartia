@@ -3,6 +3,18 @@
          profile builds get this from the tooling; a release build does not,
          so without this line the Run button fails only in the shipped app. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Reading a project's files by their real path, so a file that imports
+         another one can be run as one program. This is the "All files access"
+         permission, and it is only honoured by a build installed from the
+         release APK: Google Play requires a declaration for it and does not
+         grant it to a code editor. The app works without it, through the
+         folder the user grants with the Storage Access Framework. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+    <!-- Android 10 and older have no "All files access": there, reading the
+         files by path needs the storage permission that shipped with them. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"/>
     <application
         android:label="Dartia"
         android:name="${applicationName}"

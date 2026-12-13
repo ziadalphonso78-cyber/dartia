@@ -17,7 +17,9 @@ import '../services/editor_settings.dart';
 import '../services/export_service.dart';
 import '../services/file_service.dart';
 import '../services/project_bundler.dart';
+import '../services/project_reader.dart';
 import '../services/project_source.dart';
+import '../services/storage_access.dart';
 import '../services/saf_service.dart';
 import '../services/session_store.dart';
 import '../widgets/code_editor_field.dart';
@@ -26,6 +28,7 @@ import '../widgets/file_tab_bar.dart';
 import '../widgets/lint_panel.dart';
 import '../widgets/run_sheet.dart';
 import '../widgets/symbol_bar.dart';
+import '../widgets/tree_file_picker.dart';
 import 'files_screen.dart';
 import 'terminal_screen.dart';
 
@@ -44,6 +47,7 @@ class EditorScreen extends StatefulWidget {
     this.dartRunner,
     this.settingsStore,
     this.safService,
+    this.storageAccess,
   });
 
   /// Overridable so tests can supply a service that does no file IO. The app
@@ -67,6 +71,10 @@ class EditorScreen extends StatefulWidget {
   /// picker.
   final SafService? safService;
 
+  /// Overridable so tests can decide how a project's files are reached without
+  /// a device's storage underneath.
+  final StorageAccess? storageAccess;
+
   @override
   State<EditorScreen> createState() => _EditorScreenState();
 }
@@ -79,6 +87,8 @@ class _EditorScreenState extends State<EditorScreen>
   late final SettingsStore _settingsStore =
       widget.settingsStore ?? SettingsStore();
   late final SafService _safService = widget.safService ?? SafService();
+  late final StorageAccess _storageAccess =
+      widget.storageAccess ?? StorageAccess();
   EditorSettings _settings = const EditorSettings();
 
   final List<EditorFile> _files = [
@@ -120,6 +130,14 @@ class _EditorScreenState extends State<EditorScreen>
   LintReport? _lint;
   Timer? _lintTimer;
   int _lintGeneration = 0;
+
+  /// Whether the editor has already offered to read the folder an outside
+  /// document lives in. It offers once, and then leaves it to the menu.
+  bool _askedForProjectAccess = false;
+
+  /// Set while the user is in the system settings turning "All files access"
+  /// on, so coming back to the app can pick it up.
+  bool _awaitingAllFilesAccess = false;
 
   EditorFile get _active => _files[_activeIndex];
 
@@ -172,6 +190,23 @@ class _EditorScreenState extends State<EditorScreen>
       // write every dirty file to the copy the app owns, then record which
       // tabs were open and where the caret was.
       unawaited(_autosaveAndRemember());
+      return;
+    }
+    if (state == AppLifecycleState.resumed && _awaitingAllFilesAccess) {
+      // The user went to the settings screen for this; coming back is the
+      // moment to find out whether it worked.
+      unawaited(_pickUpAllFilesAccess());
+    }
+  }
+
+  /// Checks "All files access" again after the user came back from settings.
+  Future<void> _pickUpAllFilesAccess() async {
+    final granted = await _storageAccess.hasAllFilesAccess();
+    if (!mounted) return;
+    _awaitingAllFilesAccess = false;
+    if (granted) {
+      _showMessage('All files access is on: imports are read from the folder.');
+      _scheduleLint();
     }
   }
 
@@ -481,8 +516,9 @@ class _EditorScreenState extends State<EditorScreen>
     required String name,
     required String content,
     String? path,
+    String? uri,
   }) {
-    final file = EditorFile(name: name, content: content, path: path);
+    final file = EditorFile(name: name, content: content, path: path, uri: uri);
     file.controller.setTheme(DartHighlightTheme.byName(_settings.styleName));
     _attach(file);
     setState(() {
@@ -1105,12 +1141,18 @@ class _EditorScreenState extends State<EditorScreen>
     // being read from disk.
     final name = file.name;
     final code = file.content;
-    final project = await _loadProject(
-      entryName: name,
-      entryContent: code,
-    );
+    var resolved = await _resolveProject(file, code);
     if (!mounted) return;
-    final bundle = bundleProject(project);
+    if (resolved.choice.kind == ProjectAccessKind.documentOnly &&
+        resolved.project.missing.isNotEmpty) {
+      final granted = await _offerProjectAccess(file);
+      if (granted && mounted) {
+        resolved = await _resolveProject(file, code);
+        if (!mounted) return;
+      }
+    }
+    if (!mounted) return;
+    final bundle = bundleProject(resolved.project);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1126,22 +1168,114 @@ class _EditorScreenState extends State<EditorScreen>
 
   /// The project a run sends: the open file plus every file it reaches through
   /// a relative import, with the open buffers winning over the copies on disk.
-  Future<ProjectSource> _loadProject({
-    required String entryName,
-    required String entryContent,
-  }) {
-    return loadProject(
-      entryName: entryName,
+  /// The project the open file belongs to, and how its files were reached.
+  ///
+  /// A file the app owns is read from the app's folder. A document the user
+  /// opened from the device is read from wherever the app may reach it: by real
+  /// path with "All files access", through a granted folder, or not at all.
+  Future<({ProjectSource project, ProjectReaderChoice choice})> _resolveProject(
+    EditorFile entry,
+    String entryContent,
+  ) async {
+    final uri = entry.uri;
+    final ProjectReaderChoice choice;
+    if (uri == null) {
+      choice = ProjectReaderChoice(
+        kind: ProjectAccessKind.appFolder,
+        entryPath: entry.name,
+        read: (path) async {
+          // An open tab is the text the user is looking at, so it wins over the
+          // copy on disk.
+          for (final open in _files) {
+            if (open.uri != null) continue;
+            if (open.name == path) return open.unfoldedContent;
+          }
+          final stored = await _storedPathNamed(path);
+          if (stored == null) return null;
+          return _fileService.readFile(stored);
+        },
+      );
+    } else {
+      choice = await _storageAccess.forDocument(
+        uri: uri,
+        entryName: entry.name,
+      );
+    }
+
+    final limited = LimitedReader(
+      read: choice.read,
       entryContent: entryContent,
-      readFile: (name) async {
-        for (final open in _files) {
-          if (open.name == name) return open.unfoldedContent;
-        }
-        final path = await _storedPathNamed(name);
-        if (path == null) return null;
-        return _fileService.readFile(path);
-      },
     );
+    final project = await loadProject(
+      entryName: choice.entryPath,
+      entryContent: entryContent,
+      entryUri: uri,
+      readFile: limited.call,
+    );
+    return (project: project, choice: choice);
+  }
+
+  /// Offers to read the folder an outside document lives in, once.
+  ///
+  /// Nothing here opens the system settings on its own: the offer is a dialog,
+  /// and the settings screen opens because the user tapped the button.
+  Future<bool> _offerProjectAccess(EditorFile entry) async {
+    final uri = entry.uri;
+    if (uri == null || _askedForProjectAccess) return false;
+    _askedForProjectAccess = true;
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Read the files this one imports'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'This file is outside the app, so Dartia can only see this one '
+            'file. To run it with the files it imports, it has to read the '
+            'folder it lives in, and there are two ways to allow that.\n\n'
+            'All files access lets the editor read any file by its path, with '
+            'no folder picker. It only works in the APK downloaded from the '
+            'GitHub release: Google Play does not grant it to a code editor.\n\n'
+            "Or grant just this file's folder, which covers the files around "
+            'it and nothing else.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('later'),
+            child: const Text('Not now'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('folder'),
+            child: const Text('Choose the folder'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop('settings'),
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted) return false;
+    switch (choice) {
+      case 'settings':
+        final opened = await _storageAccess.openAllFilesSettings();
+        if (mounted && opened) {
+          _awaitingAllFilesAccess = true;
+          _showMessage(
+            'Turn on All files access for Dartia, then come back to the app.',
+          );
+        }
+        return false;
+      case 'folder':
+        final tree = await _storageAccess.openTree(nearUri: uri);
+        if (!mounted) return false;
+        if (tree == null) return false;
+        _showMessage('${tree.name}: the files in it are readable now.');
+        return true;
+    }
+    return false;
   }
 
   /// The path of the app's own copy of a file, by name.
@@ -1172,16 +1306,14 @@ class _EditorScreenState extends State<EditorScreen>
   Future<LintReport> _refreshLint() async {
     final generation = ++_lintGeneration;
     final file = _active;
-    final project = await _loadProject(
-      entryName: file.name,
-      entryContent: file.unfoldedContent,
-    );
+    final resolved = await _resolveProject(file, file.unfoldedContent);
+    final project = resolved.project;
     final report = lintProject(
       LintProject(
         entryName: project.entryName,
         files: {
           for (final entry in project.files.values)
-            entry.name: LintFile(name: entry.name, content: entry.content),
+            entry.path: LintFile(name: entry.path, content: entry.content),
         },
       ),
     );
@@ -1252,6 +1384,110 @@ class _EditorScreenState extends State<EditorScreen>
       offset: offset + column,
     );
     _editorFocus.requestFocus();
+  }
+
+  /// Opens a folder the user grants, then one of the Dart files in it.
+  Future<void> _openFolder() async {
+    final SafTree? tree;
+    try {
+      tree = await _storageAccess.openTree();
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(error.message);
+      return;
+    }
+    if (tree == null || !mounted) return;
+    final granted = tree;
+
+    final entry = await showModalBottomSheet<SafEntry>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) =>
+          TreeFilePicker(storage: _storageAccess, tree: granted),
+    );
+    if (entry == null || !mounted) return;
+
+    final String content;
+    try {
+      content = await _safService.read(entry.uri);
+    } on SafUnavailable catch (error) {
+      if (!mounted) return;
+      _showMessage(error.message);
+      return;
+    }
+    if (!mounted) return;
+    final existing = _files.indexWhere((file) => file.uri == entry.uri);
+    if (existing >= 0) {
+      setState(() {
+        _activeIndex = existing;
+      });
+      _showMessage('${entry.name} is already open.');
+      return;
+    }
+    _openAsTab(name: entry.name, content: content, uri: entry.uri);
+  }
+
+  /// Says whether "All files access" is on, and offers the screen that turns
+  /// it on.
+  Future<void> _showFilesAccess() async {
+    final granted = await _storageAccess.hasAllFilesAccess();
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Files access'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                granted
+                    ? 'All files access: on'
+                    : 'All files access: off',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'With it on, a file that imports another one is read from the '
+                'folder it lives in, with no folder picker and no question '
+                'each time.',
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'It only works in the APK downloaded from the GitHub release. '
+                'Google Play does not grant it to a code editor, so a Play '
+                'build falls back to the folder you grant instead.',
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Without it, Dartia still runs a project through the folder '
+                'grant: choose the folder once and the files in it are '
+                'readable.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop('close'),
+            child: const Text('Close'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop('settings'),
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+    if (action != 'settings' || !mounted) return;
+    final opened = await _storageAccess.openAllFilesSettings();
+    if (!mounted || !opened) return;
+    _awaitingAllFilesAccess = true;
+    _showMessage(
+      'Turn on All files access for Dartia, then come back to the app.',
+    );
   }
 
   /// The problems button, carrying how many there are.
@@ -1608,6 +1844,10 @@ class _EditorScreenState extends State<EditorScreen>
         unawaited(_showSnippets());
       case 'problems':
         unawaited(_showProblems());
+      case 'open-folder':
+        unawaited(_openFolder());
+      case 'files-access':
+        unawaited(_showFilesAccess());
       case 'fold':
         if (_active.hasFolds) {
           _unfoldAll();
@@ -1817,6 +2057,11 @@ class _EditorScreenState extends State<EditorScreen>
                   'Open a file anywhere…',
                 ),
                 _menuItem(
+                  'open-folder',
+                  Icons.folder_copy_outlined,
+                  'Open a folder…',
+                ),
+                _menuItem(
                   'import',
                   Icons.file_download_outlined,
                   'Import a copy…',
@@ -1829,6 +2074,11 @@ class _EditorScreenState extends State<EditorScreen>
                 _menuItem('format', Icons.format_align_left, 'Format'),
                 _menuItem('snippets', Icons.notes, 'Snippets…'),
                 _menuItem('problems', Icons.rule, 'Problems…'),
+                _menuItem(
+                  'files-access',
+                  Icons.shield_outlined,
+                  'Files access…',
+                ),
                 _menuItem(
                   'fold',
                   Icons.unfold_less,

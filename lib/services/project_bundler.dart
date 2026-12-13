@@ -12,6 +12,7 @@ enum BundleProblemKind {
   collision,
   partOf,
   noMain,
+  readProblem,
 }
 
 /// Something the bundler found while putting the project together.
@@ -147,7 +148,7 @@ BundleResult bundleProject(ProjectSource project) {
       // its own and has no place in the order.
       if (directive.kind == DartDirectiveKind.part) continue;
       if (!directive.isLocal) continue;
-      final target = projectFileNameFor(directive.uri);
+      final target = resolveImportPath(name, directive.uri);
       if (target.isEmpty) {
         problems.add(
           BundleProblem(
@@ -155,9 +156,9 @@ BundleResult bundleProject(ProjectSource project) {
             fileName: name,
             line: directive.line + 1,
             message:
-                'Import of "${directive.uri}": Dartia keeps every file in one '
-                'folder, so an import cannot name a folder or a file outside '
-                'it.',
+                'Import of "${directive.uri}" points outside the project: it '
+                'climbs above the project folder, is an absolute path, or is '
+                'not a .dart file.',
           ),
         );
         continue;
@@ -188,7 +189,7 @@ BundleResult bundleProject(ProjectSource project) {
   for (final file in project.files.values) {
     for (final directive in dartDirectives(file.content)) {
       if (directive.kind != DartDirectiveKind.part) continue;
-      final target = projectFileNameFor(directive.uri);
+      final target = resolveImportPath(file.path, directive.uri);
       if (target.isNotEmpty) partNames.add(target);
     }
   }
@@ -302,7 +303,7 @@ BundleResult bundleProject(ProjectSource project) {
         continue;
       }
       // A part: its code belongs here, where the directive sits.
-      final target = projectFileNameFor(directive.uri);
+      final target = resolveImportPath(name, directive.uri);
       if (target.isEmpty || !project.files.containsKey(target)) {
         problems.add(
           BundleProblem(
@@ -374,6 +375,17 @@ BundleResult bundleProject(ProjectSource project) {
         ),
       );
     }
+  }
+
+  for (final message in project.problems) {
+    problems.add(
+      BundleProblem(
+        kind: BundleProblemKind.readProblem,
+        fileName: project.entryName,
+        line: 0,
+        message: message,
+      ),
+    );
   }
 
   final runsSomething = emitted.any((name) {
@@ -462,7 +474,7 @@ List<String> dropPrefixedUses({
     final prefix = directive.prefix;
     if (prefix == null) continue;
     if (!directive.isLocal) continue;
-    final target = projectFileNameFor(directive.uri);
+    final target = resolveImportPath(fileName, directive.uri);
     if (target.isEmpty) continue;
     final targetNames = declarationsByFile[target];
     if (targetNames == null) continue;
