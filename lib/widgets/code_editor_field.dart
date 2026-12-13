@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 
 import '../services/dart_code_controller.dart';
+import '../services/dart_editing_formatters.dart';
 import '../services/autocomplete_service.dart';
 
 /// A Dart-aware code editing surface: line numbers on the left, a
@@ -251,7 +251,10 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
                                       isDense: true,
                                       contentPadding: EdgeInsets.zero,
                                     ),
-                                    inputFormatters: [_AutoIndentFormatter()],
+                                    inputFormatters: const [
+                                      DartAutoCloseFormatter(),
+                                      DartAutoIndentFormatter(),
+                                    ],
                                   ),
                                 ),
                               );
@@ -272,45 +275,6 @@ class _CodeEditorFieldState extends State<CodeEditorField> {
             onSelected: _applySuggestion,
           ),
       ],
-    );
-  }
-}
-
-/// Keeps indentation consistent when the user presses enter: the new line
-/// starts at the previous line's indent, plus one level when that line ends in
-/// an opening brace.
-///
-/// It only reacts to a single inserted newline, and it never dedents.
-class _AutoIndentFormatter extends TextInputFormatter {
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    final isNewline =
-        newValue.text.length == oldValue.text.length + 1 &&
-        newValue.selection.baseOffset > 0 &&
-        newValue.text[newValue.selection.baseOffset - 1] == '\n';
-
-    if (!isNewline) return newValue;
-
-    final cursor = newValue.selection.baseOffset;
-    final beforeNewline = newValue.text.substring(0, cursor - 1);
-    final lineStart = beforeNewline.lastIndexOf('\n') + 1;
-    final currentLine = beforeNewline.substring(lineStart);
-    final indentMatch = RegExp(r'^\s*').firstMatch(currentLine)!.group(0)!;
-    final extra = currentLine.trimRight().endsWith('{') ? '  ' : '';
-    final insertion = indentMatch + extra;
-
-    if (insertion.isEmpty) return newValue;
-
-    final newText =
-        newValue.text.substring(0, cursor) +
-        insertion +
-        newValue.text.substring(cursor);
-    return TextEditingValue(
-      text: newText,
-      selection: TextSelection.collapsed(offset: cursor + insertion.length),
     );
   }
 }

@@ -18,6 +18,7 @@ class DartHighlightTheme {
     required this.annotation,
     required this.punctuation,
     required this.function,
+    required this.matchBackground,
   });
 
   /// Shown in the style picker.
@@ -36,6 +37,10 @@ class DartHighlightTheme {
   final Color punctuation;
   final Color function;
 
+  /// Behind the bracket at the caret and its partner. Translucent so the
+  /// character underneath stays readable in every style.
+  final Color matchBackground;
+
   static const dark = DartHighlightTheme(
     name: 'Dark',
     background: Color(0xFF1B1B1F),
@@ -48,6 +53,7 @@ class DartHighlightTheme {
     annotation: Color(0xFFC586C0),
     punctuation: Color(0xFFD4D4D4),
     function: Color(0xFFDCDCAA),
+    matchBackground: Color(0x553C6EA5),
   );
 
   static const light = DartHighlightTheme(
@@ -62,6 +68,7 @@ class DartHighlightTheme {
     annotation: Color(0xFF808000),
     punctuation: Color(0xFF1F1F1F),
     function: Color(0xFF795E26),
+    matchBackground: Color(0x332B6CB0),
   );
 
   static const midnight = DartHighlightTheme(
@@ -76,6 +83,7 @@ class DartHighlightTheme {
     annotation: Color(0xFFC099FF),
     punctuation: Color(0xFFC8D3F5),
     function: Color(0xFFFFCB6B),
+    matchBackground: Color(0x55636FBF),
   );
 
   static const paper = DartHighlightTheme(
@@ -90,6 +98,7 @@ class DartHighlightTheme {
     annotation: Color(0xFF6B4E9A),
     punctuation: Color(0xFF3B3A36),
     function: Color(0xFF2F5FA8),
+    matchBackground: Color(0x33C9A227),
   );
 
   /// Every style the picker offers, in the order it shows them.
@@ -219,7 +228,7 @@ class DartSyntaxHighlighter {
     r'|\b([A-Za-z_][A-Za-z0-9_]*)\b', // identifiers/keywords
   );
 
-  TextSpan build(String text) {
+  TextSpan build(String text, {Set<int> highlightOffsets = const <int>{}}) {
     final spans = <TextSpan>[];
     var lastEnd = 0;
 
@@ -267,7 +276,42 @@ class DartSyntaxHighlighter {
 
     return TextSpan(
       style: TextStyle(color: theme.base),
-      children: spans,
+      children: _withMatchBackground(spans, highlightOffsets),
     );
+  }
+
+  /// Splits the finished spans where a bracket sits, so the two brackets that
+  /// belong together get a background without disturbing the token colours.
+  List<TextSpan> _withMatchBackground(List<TextSpan> spans, Set<int> offsets) {
+    if (offsets.isEmpty) return spans;
+    final out = <TextSpan>[];
+    var position = 0;
+    for (final span in spans) {
+      final text = span.text ?? '';
+      if (text.isEmpty) continue;
+      var cursor = 0;
+      while (cursor < text.length) {
+        final isMatch = offsets.contains(position + cursor);
+        var end = cursor + 1;
+        while (end < text.length &&
+            offsets.contains(position + end) == isMatch) {
+          end++;
+        }
+        final style = span.style;
+        out.add(
+          TextSpan(
+            text: text.substring(cursor, end),
+            style: isMatch
+                ? (style ?? const TextStyle()).copyWith(
+                    backgroundColor: theme.matchBackground,
+                  )
+                : style,
+          ),
+        );
+        cursor = end;
+      }
+      position += text.length;
+    }
+    return out;
   }
 }

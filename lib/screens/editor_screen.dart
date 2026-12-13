@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/editor_file.dart';
+import '../services/dart_analysis.dart';
 import '../services/dart_formatter.dart';
 import '../services/dart_runner.dart';
 import '../services/dart_syntax_highlighter.dart';
@@ -932,6 +933,50 @@ class _EditorScreenState extends State<EditorScreen>
     _showMessage('Reloaded ${file.name}');
   }
 
+  /// Runs the analyzer probe on the open file and shows what it found.
+  ///
+  /// This is a measurement, not a feature: it reports the diagnostics, the
+  /// timings and whether the analyzer could start at all on this device.
+  Future<void> _analyzeActiveFile() async {
+    final file = _active;
+    _showMessage('Analyzing ${file.name}…');
+    final AnalysisOutcome outcome;
+    try {
+      outcome = await analyzeSource(fileName: file.name, content: file.content);
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage('Analyzer could not start: $error');
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Analyze: ${file.name}'),
+        content: SingleChildScrollView(
+          child: Text(
+            [
+              'setup: ${outcome.setupMs} ms',
+              'first analysis: ${outcome.firstAnalysisMs} ms',
+              'after one edit: ${outcome.incrementalMs} ms',
+              'definition of the first name: ${outcome.definition ?? "none"}',
+              '',
+              outcome.diagnostics.isEmpty
+                  ? 'no diagnostics'
+                  : outcome.diagnostics.join('\n'),
+            ].join('\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Shares the active file with another app, which is the only way work gets
   /// out of the editor: the app's copies live in its own storage.
   ///
@@ -1299,6 +1344,8 @@ class _EditorScreenState extends State<EditorScreen>
         unawaited(_exportActiveFile());
       case 'format':
         _formatActiveFile();
+      case 'analyze':
+        unawaited(_analyzeActiveFile());
       case 'word-wrap':
         _toggleWordWrap();
       case 'mini-toolbar':
@@ -1406,6 +1453,7 @@ class _EditorScreenState extends State<EditorScreen>
                 _menuItem('reload', Icons.refresh, 'Reload'),
                 _menuItem('share', Icons.ios_share, 'Share'),
                 _menuItem('format', Icons.format_align_left, 'Format'),
+                _menuItem('analyze', Icons.troubleshoot, 'Analyze (probe)'),
                 _menuItem(
                   'word-wrap',
                   Icons.wrap_text,
