@@ -209,3 +209,30 @@ jobs:
           name: dartia-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+  # A separate job so a macOS queue never delays the Android artifacts. This
+  # answers one question: does the same codebase build for iOS at all? There is
+  # no Apple account here, so nothing is signed and no artifact is published —
+  # signing and distribution are a separate decision.
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        run: flutter pub get
+
+      - name: Analyze and test
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build an unsigned iOS release
+        run: flutter build ios --release --no-codesign

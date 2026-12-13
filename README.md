@@ -146,6 +146,19 @@ signal that the file is missing.
 
 `.gitignore` excludes `android/key.properties`, `*.jks` and `*.keystore`.
 
+## iOS
+
+`ios/` is generated with `flutter create --platforms=ios .`, so the bundle id is
+`com.vecobytex.dartia`, the display name is Dartia and the app icon set is built
+from the same `assets/icon/icon.png` as the Android launcher icons.
+
+The `ios` job in the workflow builds an unsigned release on a macOS runner
+(`flutter build ios --release --no-codesign`) to answer one question: does this
+codebase build for iOS at all. It needs no Apple account and publishes nothing.
+Signing, TestFlight and the App Store need an Apple Developer account, and an
+iOS app cannot be installed from a website — the PhoEdit store therefore shows
+no iOS download for Dartia.
+
 ## Known simplifications (by design, for a v1)
 
 - **Line numbers assume no soft-wrap** — they count `\n` characters, not
