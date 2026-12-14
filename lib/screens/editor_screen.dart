@@ -21,6 +21,8 @@ import '../services/file_service.dart';
 import '../services/project_bundler.dart';
 import '../services/project_reader.dart';
 import '../services/project_source.dart';
+import '../services/relay_project.dart';
+import '../services/relay_runner.dart';
 import '../services/storage_access.dart';
 import '../services/saf_service.dart';
 import '../services/session_store.dart';
@@ -50,6 +52,7 @@ class EditorScreen extends StatefulWidget {
     this.settingsStore,
     this.safService,
     this.storageAccess,
+    this.relayRunner,
   });
 
   /// Overridable so tests can supply a service that does no file IO. The app
@@ -76,6 +79,10 @@ class EditorScreen extends StatefulWidget {
   /// Overridable so tests can decide how a project's files are reached without
   /// a device's storage underneath.
   final StorageAccess? storageAccess;
+
+  /// Overridable so tests can run a project through a relay without one. The
+  /// app builds one from the address in the settings.
+  final RelayRunner? relayRunner;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -1209,6 +1216,21 @@ class _EditorScreenState extends State<EditorScreen>
     if (!mounted) return;
     final bundle = bundleProject(resolved.project);
     final moduleReport = lintProject(_lintProjectOf(resolved.project));
+    // A relay runs the project as files, packages and all; the shared service
+    // compiles one merged file. The module checks stop either one.
+    final relayUrl = _settings.relayUrl.trim();
+    final RelayProject? relayProject;
+    if (relayUrl.isEmpty) {
+      relayProject = null;
+    } else {
+      final built = relayProjectOf(resolved.project, entryPath: name);
+      final problem = relayProjectProblem(built);
+      if (problem.isNotEmpty) {
+        _showMessage(problem);
+        return;
+      }
+      relayProject = built;
+    }
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1219,6 +1241,10 @@ class _EditorScreenState extends State<EditorScreen>
         bundle: bundle,
         moduleReport: moduleReport,
         runner: _dartRunner,
+        relayRunner: relayUrl.isEmpty
+            ? null
+            : (widget.relayRunner ?? RelayRunner(baseUrl: relayUrl)),
+        relayProject: relayProject,
         onResult: (result) => _recordRunErrors(name, result),
       ),
     );
@@ -1574,6 +1600,72 @@ class _EditorScreenState extends State<EditorScreen>
 
   /// Says whether "All files access" is on, and offers the screen that turns
   /// it on.
+  /// Asks for the address of the relay that runs whole projects.
+  ///
+  /// With an address set, Run sends the project's files and its pubspec to that
+  /// relay instead of one merged file to the shared service. With the field
+  /// empty the editor behaves exactly as it did before, which is what a device
+  /// with no relay should do.
+  Future<void> _askForRunnerAddress() async {
+    final field = TextEditingController(text: _settings.relayUrl);
+    final answer = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Runner address'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'A relay runs a whole project, packages and all, on a machine '
+                'of its own. Leave it empty to run through the shared service '
+                'the way you always have.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: field,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Address',
+                  hintText: 'https://your-relay.onrender.com',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(''),
+            child: const Text('Clear'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(field.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    field.dispose();
+    if (answer == null || !mounted) return;
+    if (answer.isNotEmpty && !answer.startsWith('http')) {
+      _showMessage('That does not look like an address. It starts with https://');
+      return;
+    }
+    await _updateSettings(_settings.copyWith(relayUrl: answer));
+    if (!mounted) return;
+    _showMessage(
+      answer.isEmpty
+          ? 'Runs go through the shared service again.'
+          : 'Runs go through $answer.',
+    );
+  }
+
   Future<void> _showFilesAccess() async {
     final granted = await _storageAccess.hasAllFilesAccess();
     if (!mounted) return;
@@ -2005,6 +2097,8 @@ class _EditorScreenState extends State<EditorScreen>
         unawaited(_openFolder());
       case 'files-access':
         unawaited(_showFilesAccess());
+      case 'runner':
+        unawaited(_askForRunnerAddress());
       case 'fold':
         if (_active.hasFolds) {
           _unfoldAll();
@@ -2235,6 +2329,11 @@ class _EditorScreenState extends State<EditorScreen>
                   'files-access',
                   Icons.shield_outlined,
                   'Files access…',
+                ),
+                _menuItem(
+                  'runner',
+                  Icons.dns_outlined,
+                  'Runner address…',
                 ),
                 _menuItem(
                   'fold',

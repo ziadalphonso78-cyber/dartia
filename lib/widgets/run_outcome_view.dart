@@ -200,12 +200,35 @@ class RunOutcomeView extends StatelessWidget {
 /// The one line under a run: the exit code, the service, and a warning when
 /// the output was cut off.
 class RunOutcomeFooter extends StatelessWidget {
-  const RunOutcomeFooter({super.key, required this.outcome, this.sources});
+  const RunOutcomeFooter({
+    super.key,
+    required this.outcome,
+    this.sources,
+    this.onRelay = false,
+  });
 
   final RunOutcome? outcome;
 
   /// What was sent, e.g. `2 files · 31 lines`, when more than one file went.
   final String? sources;
+
+  /// True when the run went to a relay: a machine of its own, not the shared
+  /// compile service, so the footer must not credit the shared one.
+  final bool onRelay;
+
+  /// Where the run happened, in the words the footer uses.
+  String get _runsOn =>
+      onRelay ? 'a runner (GitHub Actions)' : 'onlinecompiler.io';
+
+  /// `22s`, or nothing when the runner did not say how long it took.
+  String get _timeOf {
+    final seconds = outcome is RunFinished
+        ? (outcome as RunFinished).result.timeSeconds
+        : null;
+    if (seconds == null || seconds <= 0) return '';
+    final rounded = seconds.round();
+    return rounded > 0 ? ' · ${rounded}s' : '';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -225,7 +248,9 @@ class RunOutcomeFooter extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           Text(
-            'exit ${result.exitCode ?? '—'} · Dart 3.13 on onlinecompiler.io',
+            onRelay
+                ? 'exit ${result.exitCode ?? '—'}$_timeOf on $_runsOn'
+                : 'exit ${result.exitCode ?? '—'} · Dart 3.13 on onlinecompiler.io',
             style: theme.textTheme.bodySmall,
           ),
           if (result.truncated)
@@ -244,10 +269,10 @@ class RunOutcomeFooter extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(sources, style: theme.textTheme.bodySmall),
-          Text('Runs on onlinecompiler.io', style: theme.textTheme.bodySmall),
+          Text('Runs on $_runsOn', style: theme.textTheme.bodySmall),
         ],
       );
     }
-    return Text('Runs on onlinecompiler.io', style: theme.textTheme.bodySmall);
+    return Text('Runs on $_runsOn', style: theme.textTheme.bodySmall);
   }
 }

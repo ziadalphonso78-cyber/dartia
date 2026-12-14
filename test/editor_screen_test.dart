@@ -4,6 +4,7 @@ import 'package:dart_code_editor/screens/editor_screen.dart';
 import 'package:dart_code_editor/services/dart_runner.dart';
 import 'package:dart_code_editor/services/editor_settings.dart';
 import 'package:dart_code_editor/services/export_service.dart';
+import 'package:dart_code_editor/services/relay_runner.dart';
 import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/saf_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
@@ -232,6 +233,19 @@ class _FakeExportService extends ExportService {
   }
 }
 
+/// Hands back the settings the test is about, instead of reading the disk.
+class _FixedSettings extends SettingsStore {
+  _FixedSettings(this.settings);
+
+  final EditorSettings settings;
+
+  @override
+  Future<EditorSettings> load() async => settings;
+
+  @override
+  Future<void> save(EditorSettings next) async {}
+}
+
 Future<void> pumpEditor(
   WidgetTester tester,
   FileService service, {
@@ -240,6 +254,7 @@ Future<void> pumpEditor(
   DartRunner? dartRunner,
   SettingsStore? settingsStore,
   SafService? safService,
+  RelayRunner? relayRunner,
 }) async {
   // A phone-sized window: the editor, the toolbar, the symbol row and a
   // fifteen-item menu do not fit in the default 800x600 test surface.
@@ -255,6 +270,7 @@ Future<void> pumpEditor(
         dartRunner: dartRunner,
         settingsStore: settingsStore ?? _FakeSettingsStore(),
         safService: safService,
+        relayRunner: relayRunner,
       ),
     ),
   );
@@ -1485,4 +1501,53 @@ void main() {
     expect(controller.theme.name, 'Light');
     expect(settings.settings.styleName, 'Light');
   });
+
+  testWidgets(
+    'a run with a relay address sends the whole project and says it is starting',
+    (tester) async {
+      final sent = <String>[];
+      final runner = RelayRunner(
+        baseUrl: 'https://relay.test',
+        pollInterval: const Duration(milliseconds: 1),
+        sender: (method, url, body) async {
+          sent.add('$method ${url.path}');
+          if (url.path == '/run') {
+            return const RelayHttpResponse(
+              statusCode: 202,
+              body: '{"status":"running","jobId":"job-1"}',
+            );
+          }
+          return const RelayHttpResponse(
+            statusCode: 200,
+            body:
+                '{"status":"done","result":{"output":"joined: a/b\\n",'
+                '"error":"","exitCode":0,"runner":"github-actions"}}',
+          );
+        },
+      );
+
+      await pumpEditor(
+        tester,
+        _FakeFileService(),
+        settingsStore: _FixedSettings(
+          const EditorSettings(relayUrl: 'https://relay.test'),
+        ),
+        relayRunner: runner,
+      );
+
+      await tester.tap(find.byTooltip('Run'));
+      await tester.pump();
+      expect(
+        find.textContaining('Starting a runner for the whole project'),
+        findsOneWidget,
+        reason: 'the sheet says a machine is being started, not that a file is '
+            'being sent',
+      );
+
+      await tester.pumpAndSettle();
+      expect(sent.first, 'POST /run');
+      expect(sent.last, startsWith('GET /result/'));
+      expect(find.textContaining('joined: a/b'), findsOneWidget);
+    },
+  );
 }

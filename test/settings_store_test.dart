@@ -66,4 +66,14 @@ void main() {
 
     expect((await service.listFiles()).map((file) => file.name), ['a.dart']);
   });
+
+  test('the runner address survives a round trip, and a bad one is ignored', () {
+    const settings = EditorSettings(relayUrl: 'https://relay.test');
+    final decoded = EditorSettings.fromJson(settings.toJson());
+    expect(decoded.relayUrl, 'https://relay.test');
+    final missing = EditorSettings.fromJson(<String, Object?>{'styleName': 'Dark'});
+    expect(missing.relayUrl, isEmpty);
+    final wrong = EditorSettings.fromJson(<String, Object?>{'relayUrl': 7});
+    expect(wrong.relayUrl, isEmpty);
+  });
 }

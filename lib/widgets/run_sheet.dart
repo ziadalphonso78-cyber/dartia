@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../lint/lint_engine.dart';
 import '../lint/lint_finding.dart';
 import '../services/dart_runner.dart';
+import '../services/relay_runner.dart';
 import '../services/project_bundler.dart';
 import 'run_outcome_view.dart';
 
@@ -21,6 +22,8 @@ class RunSheet extends StatefulWidget {
     this.bundle,
     this.moduleReport,
     this.onResult,
+    this.relayRunner,
+    this.relayProject,
   });
 
   final String fileName;
@@ -42,6 +45,12 @@ class RunSheet extends StatefulWidget {
   /// errors on the lines that produced them.
   final ValueChanged<RunResult>? onResult;
 
+  /// Runs a whole project on a machine of its own, packages and all, when the
+  /// app is set up for it. [relayProject] is what it sends.
+  final RelayRunner? relayRunner;
+
+  final RelayProject? relayProject;
+
   @override
   State<RunSheet> createState() => _RunSheetState();
 }
@@ -56,8 +65,16 @@ class _RunSheetState extends State<RunSheet> {
 
   List<LintFinding> get _moduleBlocking => _module?.blocking ?? const [];
 
+  /// True when something would make the run send code that cannot work.
+  ///
+  /// A relay takes the project as files, packages and all, so the one-file
+  /// merge rules (a `package:` import has nowhere to go, two files with the
+  /// same name) say nothing about a relay run: the relay's own limits decide
+  /// there. The module rules still apply either way, because a missing file or
+  /// an import that points nowhere is broken whichever runner takes it.
   bool get _blocked =>
-      (_bundle?.isBlocked ?? false) || _moduleBlocking.isNotEmpty;
+      _moduleBlocking.isNotEmpty ||
+      (!_onRelay && (_bundle?.isBlocked ?? false));
 
   /// What the sheet actually lists, so the footer's number and the list agree.
   int get _blockingCount =>
@@ -74,12 +91,30 @@ class _RunSheetState extends State<RunSheet> {
     }
   }
 
+  bool get _onRelay =>
+      widget.relayRunner != null && widget.relayProject != null;
+
   Future<void> _run() async {
     if (_blocked) return;
     final bundle = _bundle;
     setState(() {
       _running = true;
     });
+    if (_onRelay) {
+      // A runner that was asleep is woken by the request itself, and the
+      // project's packages are resolved on that machine, so the wait is longer
+      // and the sheet says why.
+      final outcome = await widget.relayRunner!.run(widget.relayProject!);
+      if (outcome is RunFinished) {
+        widget.onResult?.call(outcome.result);
+      }
+      if (!mounted) return;
+      setState(() {
+        _outcome = outcome;
+        _running = false;
+      });
+      return;
+    }
     var outcome = await widget.runner.run(bundle?.code ?? widget.code);
     if (bundle != null && outcome is RunFinished) {
       // The service compiles one file and calls it code.dart, so every line
@@ -154,7 +189,10 @@ class _RunSheetState extends State<RunSheet> {
                     Expanded(
                       child: _running
                           ? Text(
-                              'Sending the file to the run service…',
+                              _onRelay
+                                  ? 'Starting a runner for the whole project… '
+                                        'the first run can take a minute.'
+                                  : 'Sending the file to the run service…',
                               style: theme.textTheme.bodySmall,
                             )
                           : _blocked
@@ -167,6 +205,7 @@ class _RunSheetState extends State<RunSheet> {
                           : RunOutcomeFooter(
                               outcome: _outcome,
                               sources: _bundle?.summary,
+                              onRelay: _onRelay,
                             ),
                     ),
                     TextButton.icon(
