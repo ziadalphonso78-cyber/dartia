@@ -12,6 +12,23 @@ const String defaultPubspec = 'name: dartia_project\n'
     'environment:\n'
     '  sdk: ^3.0.0\n';
 
+/// The pubspec a project runs with when it carries none of its own: the
+/// smallest one that still names the packages its files import.
+///
+/// A relay resolves packages on the runner, so a `package:` import only works
+/// if the pubspec asks for it. Sending [defaultPubspec] for a project that
+/// imports one left `pub get` with nothing to fetch, and the compile then
+/// failed with *Couldn't resolve the package 'path'*.
+String pubspecNamingImports(Set<String> packages) {
+  if (packages.isEmpty) return defaultPubspec;
+  final sorted = packages.toList()..sort();
+  final buffer = StringBuffer(defaultPubspec)..writeln('dependencies:');
+  for (final name in sorted) {
+    buffer.writeln('  $name: any');
+  }
+  return buffer.toString();
+}
+
 /// The name of the file a project keeps its dependencies in.
 const String pubspecName = 'pubspec.yaml';
 
@@ -46,8 +63,11 @@ RelayProject relayProjectOf(ProjectSource project, {String? entryPath}) {
   final declared = files[pubspecName];
   return RelayProject(
     entry: entryPath ?? project.entryName,
+    // A project that carries a pubspec keeps it, dependencies and all. One
+    // that does not gets a pubspec naming what its files import, so the
+    // runner has something to resolve.
     pubspec: declared == null || declared.trim().isEmpty
-        ? defaultPubspec
+        ? pubspecNamingImports(importedPackages(project))
         : declared,
     files: files,
   );
