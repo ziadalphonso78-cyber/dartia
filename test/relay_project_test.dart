@@ -71,6 +71,42 @@ void main() {
       expect(relayProjectProblem(relay), contains('main.dart'));
     });
 
+    test('a project with no pubspec names every package it imports', () {
+      final relay = relayProjectOf(
+        sourceOf(<String, String>{
+          'main.dart':
+              "import 'package:path/path.dart' as p;\n"
+              "import 'package:collection/collection.dart';\n"
+              "import 'module.dart';\n"
+              '\n'
+              'void main() {}\n',
+          'module.dart': "String greet() => 'x';\n",
+        }),
+      );
+      expect(
+        relay.pubspec,
+        'name: dartia_project\n'
+        'environment:\n'
+        '  sdk: ^3.0.0\n'
+        'dependencies:\n'
+        '  collection: any\n'
+        '  path: any\n',
+        reason: 'a relay resolves packages on the runner, so the pubspec has to '
+            'ask for them; sending one with no dependencies made the compile '
+            "fail with Couldn't resolve the package",
+      );
+    });
+
+    test('a project that imports no package still gets the smallest pubspec',
+        () {
+      final relay = relayProjectOf(
+        sourceOf(<String, String>{
+          'main.dart': "import 'dart:math';\n\nvoid main() {}\n",
+        }),
+      );
+      expect(relay.pubspec, defaultPubspec);
+    });
+
     test('a pubspec past the limit is refused with its size', () {
       final relay = relayProjectOf(
         sourceOf(<String, String>{
