@@ -114,8 +114,8 @@ jobs:
             curl -fsSL -o "/tmp/busybox-$arch.apk" "$url"
             echo "$apk_sha  /tmp/busybox-$arch.apk" | sha256sum -c -
             rm -rf "/tmp/busybox-$arch"; mkdir -p "/tmp/busybox-$arch"
-            tar -xzf "/tmp/busybox-$arch.apk" -C "/tmp/busybox-$arch" data.tar.gz
-            tar -xzf "/tmp/busybox-$arch/data.tar.gz" -C "/tmp/busybox-$arch" bin/busybox.static
+            # An Alpine .apk is a tar with the payload already inside it.
+            tar -xzf "/tmp/busybox-$arch.apk" -C "/tmp/busybox-$arch" bin/busybox.static
             echo "$bin_sha  /tmp/busybox-$arch/bin/busybox.static" | sha256sum -c -
             mkdir -p "android/app/src/main/jniLibs/$abi"
             cp "/tmp/busybox-$arch/bin/busybox.static" "android/app/src/main/jniLibs/$abi/libbusybox.so"
