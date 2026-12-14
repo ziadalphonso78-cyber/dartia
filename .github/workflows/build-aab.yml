@@ -126,7 +126,7 @@ jobs:
             46258f90a94f73b190d5fc0ffb6ff9199a458bda13e81a43a11fc829eacb02a2
           fetch armhf armeabi-v7a \
             94c4597b516b655e0d8eef167e3b8e42199e72dffc5de35ab4d2092d8f6523ae \
-            c031b1cd26422da5b3c231e451f009ae2585d8ca9c83091b7f9f51c197ce4d68
+            94883b0e182b63d74e235f3a96dc236e3a90e9cee3bc405ae3658a3f41062d1d
           ls -l android/app/src/main/jniLibs/*/libbusybox.so
           file android/app/src/main/jniLibs/*/libbusybox.so
 
