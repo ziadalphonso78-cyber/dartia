@@ -75,42 +75,28 @@ jobs:
           sed -i -E 's/compileSdk[[:space:]]+[0-9]+/compileSdk 36/' "$plugin_gradle"
           grep -n 'compileSdk' "$plugin_gradle"
 
+      # The terminal test drives a real pseudo terminal, which is a native
+      # extension: flutter_pty's C source is built here and put on the test's
+      # library path. Without that library the test has nothing to drive.
+      - name: Build the pseudo terminal library for tests
+        run: |
+          set -euo pipefail
+          src=$(find "$HOME/.pub-cache" -maxdepth 4 -type d -name 'flutter_pty-*' | head -1)
+          if [ -z "$src" ]; then
+            echo "flutter_pty is not in the pub cache" >&2
+            exit 1
+          fi
+          echo "building from $src"
+          gcc -shared -fPIC -O2 -DDART_SHARED_LIB \
+            -I"$src/src/include" -I"$src/src" \
+            "$src/src/flutter_pty.c" -o /tmp/libflutter_pty.so -lpthread -ldl
+          ls -l /tmp/libflutter_pty.so
+          echo "LD_LIBRARY_PATH=/tmp" >> "$GITHUB_ENV"
+
       - name: Analyze and test
         run: |
           flutter analyze
           flutter test
-
-      # The terminal runs a shell the app carries. Android only lets an app
-      # execute a file from the folder its native libraries are unpacked into,
-      # so busybox static goes into jniLibs as libbusybox.so. It is fetched
-      # here, not committed: the repository stays free of binaries. Version and
-      # both checksums are pinned, so a changed upstream fails the build
-      # loudly instead of quietly shipping a different program.
-      - name: Fetch busybox for the terminal
-        run: |
-          set -euo pipefail
-          fetch() {
-            arch="$1"; abi="$2"; apk_sha="$3"; bin_sha="$4"
-            url="https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/$arch/busybox-static-1.38.0-r9.apk"
-            echo "fetching $url"
-            curl -fsSL -o "/tmp/busybox-$arch.apk" "$url"
-            echo "$apk_sha  /tmp/busybox-$arch.apk" | sha256sum -c -
-            rm -rf "/tmp/busybox-$arch"; mkdir -p "/tmp/busybox-$arch"
-            tar -xzf "/tmp/busybox-$arch.apk" -C "/tmp/busybox-$arch" data.tar.gz
-            tar -xzf "/tmp/busybox-$arch/data.tar.gz" -C "/tmp/busybox-$arch" bin/busybox.static
-            echo "$bin_sha  /tmp/busybox-$arch/bin/busybox.static" | sha256sum -c -
-            mkdir -p "android/app/src/main/jniLibs/$abi"
-            cp "/tmp/busybox-$arch/bin/busybox.static" "android/app/src/main/jniLibs/$abi/libbusybox.so"
-            chmod 644 "android/app/src/main/jniLibs/$abi/libbusybox.so"
-          }
-          fetch aarch64 arm64-v8a \
-            f8bb13c6250b78d96be79ec5447fda1ef732513ea6ff6ce1a4a2d0938372e8bc \
-            46258f90a94f73b190d5fc0ffb6ff9199a458bda13e81a43a11fc829eacb02a2
-          fetch armhf armeabi-v7a \
-            94c4597b516b655e0d8eef167e3b8e42199e72dffc5de35ab4d2092d8f6523ae \
-            c031b1cd26422da5b3c231e451f009ae2585d8ca9c83091b7f9f51c197ce4d68
-          ls -l android/app/src/main/jniLibs/*/libbusybox.so
-          file android/app/src/main/jniLibs/*/libbusybox.so
 
       - name: Build app bundle
         run: flutter build appbundle --release
@@ -181,16 +167,6 @@ jobs:
             echo "apk_assertion=passed"
             echo "apk_bytes=$(stat -c %s "$APK")"
           } >> build/aab-verification.txt
-
-      # A build from a work branch publishes nothing: this artifact is how the
-      # APK reaches a phone to be tried. Artifacts are only downloadable while
-      # signed in to GitHub.
-      - name: Upload the test APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: dartia-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
 
       - name: Upload verification record
         uses: actions/upload-artifact@v4
@@ -290,7 +266,11 @@ jobs:
       - name: Analyze and test
         run: |
           flutter analyze
-          flutter test
+          # macOS has no flutter_pty library built for the test host, so the
+          # terminal test, which drives a real pseudo terminal, is left out of
+          # the suite here. It runs on the Linux job, where the library is
+          # built above.
+          flutter test $(ls test/*_test.dart | grep -v 'terminal_beta_test.dart')
 
       - name: Build an unsigned iOS release
         run: flutter build ios --release --no-codesign
