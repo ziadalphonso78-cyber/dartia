@@ -65,8 +65,16 @@ class _RunSheetState extends State<RunSheet> {
 
   List<LintFinding> get _moduleBlocking => _module?.blocking ?? const [];
 
+  /// True when something would make the run send code that cannot work.
+  ///
+  /// A relay takes the project as files, packages and all, so the one-file
+  /// merge rules (a `package:` import has nowhere to go, two files with the
+  /// same name) say nothing about a relay run: the relay's own limits decide
+  /// there. The module rules still apply either way, because a missing file or
+  /// an import that points nowhere is broken whichever runner takes it.
   bool get _blocked =>
-      (_bundle?.isBlocked ?? false) || _moduleBlocking.isNotEmpty;
+      _moduleBlocking.isNotEmpty ||
+      (!_onRelay && (_bundle?.isBlocked ?? false));
 
   /// What the sheet actually lists, so the footer's number and the list agree.
   int get _blockingCount =>
@@ -197,6 +205,7 @@ class _RunSheetState extends State<RunSheet> {
                           : RunOutcomeFooter(
                               outcome: _outcome,
                               sources: _bundle?.summary,
+                              onRelay: _onRelay,
                             ),
                     ),
                     TextButton.icon(
