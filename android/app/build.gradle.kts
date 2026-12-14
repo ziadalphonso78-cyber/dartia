@@ -27,12 +27,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // libbusybox.so is not a library: it is the shell the terminal runs, and
-    // stripping it the way a library is stripped would leave a file that does
-    // not start. It is packaged untouched.
+    // libbusybox.so is not a library: it is the shell the terminal runs. Two
+    // things follow. It is packaged untouched, because stripping it the way a
+    // library is stripped would leave a file that does not start; and the
+    // native libraries are unpacked on the device rather than loaded from the
+    // archive, because Android only lets an app execute a file from the folder
+    // its libraries are unpacked into. useLegacyPackaging is the build-script
+    // way to say that; setting extractNativeLibs in the manifest instead is
+    // what makes packageRelease fail.
     packaging {
         jniLibs {
             keepDebugSymbols += setOf("**/libbusybox.so")
+            useLegacyPackaging = true
         }
     }
 
