@@ -27,6 +27,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // libbusybox.so is not a library: it is the shell the terminal runs, and
+    // stripping it the way a library is stripped would leave a file that does
+    // not start. It is packaged untouched.
+    packaging {
+        jniLibs {
+            keepDebugSymbols += setOf("**/libbusybox.so")
+        }
+    }
+
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.vecobytex.dartia"

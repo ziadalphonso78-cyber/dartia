@@ -15,7 +15,12 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="29"/>
+    <!-- The terminal runs the busybox this app carries. Android only lets an
+         app execute a file from the folder its native libraries are unpacked
+         into, so the library has to be extracted rather than loaded from the
+         archive. -->
     <application
+        android:extractNativeLibs="true"
         android:label="Dartia"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
