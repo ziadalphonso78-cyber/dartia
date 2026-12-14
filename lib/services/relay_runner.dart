@@ -203,6 +203,7 @@ class RelayRunner {
         status: (exitCode == 0) ? 'success' : 'error',
         exitCode: exitCode is int ? exitCode : int.tryParse(_text(exitCode)),
         truncated: result['truncated'] == true,
+        timeSeconds: answer.seconds > 0 ? answer.seconds.toDouble() : null,
         cached: answer.cached,
         runner: _text(result['runner']),
       ),
