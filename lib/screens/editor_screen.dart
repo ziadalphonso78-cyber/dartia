@@ -34,6 +34,7 @@ import '../widgets/run_sheet.dart';
 import '../widgets/symbol_bar.dart';
 import '../widgets/tree_file_picker.dart';
 import 'files_screen.dart';
+import 'terminal_beta_screen.dart';
 import 'terminal_screen.dart';
 
 const _welcomeSnippet = '''
@@ -1779,6 +1780,14 @@ class _EditorScreenState extends State<EditorScreen>
     );
   }
 
+  /// A shell running on this phone, on the other end of a pseudo terminal.
+  /// The old terminal, which asks the run service, is untouched.
+  Future<void> _openRealTerminal() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const TerminalBetaScreen()),
+    );
+  }
+
   /// The scratch panel. It keeps nothing, so it is a route rather than a tab:
   /// leaving it throws the buffer away, which is what it promises.
   Future<void> _openTerminal() async {
@@ -2115,6 +2124,8 @@ class _EditorScreenState extends State<EditorScreen>
         unawaited(_pickStyle());
       case 'terminal':
         unawaited(_openTerminal());
+      case 'terminal-beta':
+        unawaited(_openRealTerminal());
       case 'close':
         unawaited(_closeFile(_activeIndex));
     }
@@ -2359,6 +2370,11 @@ class _EditorScreenState extends State<EditorScreen>
                 ),
                 _menuItem('style', Icons.palette_outlined, 'Code style'),
                 _menuItem('terminal', Icons.terminal, 'Terminal'),
+                _menuItem(
+                  'terminal-beta',
+                  Icons.terminal_outlined,
+                  'Terminal (Beta): a shell on this phone',
+                ),
                 _menuItem('close', Icons.tab_unselected, 'Close'),
               ],
             ),
