@@ -66,7 +66,13 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
         onDone: () => _terminal.write('\r\n[the shell has ended]\r\n'),
       );
     } on Object catch (error) {
-      _failure = '$error';
+      // A phone that refuses the shell must not take the editor down with it:
+      // the screen says what happened, and the old terminal is untouched.
+      if (!mounted) {
+        _failure = '$error';
+        return;
+      }
+      setState(() => _failure = '$error');
     }
   }
 
