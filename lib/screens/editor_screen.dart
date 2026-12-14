@@ -23,6 +23,7 @@ import '../services/project_reader.dart';
 import '../services/project_source.dart';
 import '../services/relay_project.dart';
 import '../services/relay_runner.dart';
+import '../services/relay_warm_up.dart';
 import '../services/storage_access.dart';
 import '../services/saf_service.dart';
 import '../services/session_store.dart';
@@ -99,6 +100,9 @@ class _EditorScreenState extends State<EditorScreen>
   late final StorageAccess _storageAccess =
       widget.storageAccess ?? StorageAccess();
   EditorSettings _settings = const EditorSettings();
+
+  /// Asks the relay to be awake while the user is still reading their code.
+  final RelayWarmUp _relayWarmUp = RelayWarmUp();
 
   final List<EditorFile> _files = [
     EditorFile(name: 'main.dart', content: _welcomeSnippet),
@@ -321,6 +325,7 @@ class _EditorScreenState extends State<EditorScreen>
       _settings = settings;
       _applyStyle();
     });
+    _relayWarmUp.wake(settings.relayUrl);
   }
 
   /// Gives every open buffer the current palette.
@@ -336,6 +341,7 @@ class _EditorScreenState extends State<EditorScreen>
       _settings = next;
       _applyStyle();
     });
+    _relayWarmUp.wake(next.relayUrl);
     try {
       await _settingsStore.save(next);
     } catch (_) {
