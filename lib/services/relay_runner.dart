@@ -98,7 +98,7 @@ class RelayRunner {
   RelayRunner({
     required this.baseUrl,
     RelaySender? sender,
-    this.pollInterval = const Duration(milliseconds: 1500),
+    this.pollInterval = const Duration(milliseconds: 400),
     this.waitLimit = const Duration(seconds: 180),
     this.requestTimeout = const Duration(seconds: 30),
   }) : _send = sender ?? _http;
@@ -108,6 +108,10 @@ class RelayRunner {
 
   final RelaySender _send;
 
+  /// How often the answer is asked for while a run is going. The relay answers
+  /// in a moment and the run is short, so this is the difference between the
+  /// run finishing and the sheet saying so: at 1.5 s a run that took six
+  /// seconds was shown as up to seven and a half.
   final Duration pollInterval;
 
   /// How long to keep asking before giving up on a job.
