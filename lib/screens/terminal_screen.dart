@@ -80,7 +80,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Terminal'),
+        title: const Text('Debugger'),
         actions: [
           IconButton(
             icon: const Icon(Icons.play_arrow),
