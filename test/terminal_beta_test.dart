@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dart_code_editor/screens/terminal_beta_screen.dart';
+import 'package:dart_code_editor/services/terminal_shell.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,7 +67,7 @@ void main() {
       theme: ThemeData.dark(useMaterial3: true),
       home: TerminalBetaScreen(
         terminal: terminal,
-        startPty: startShell,
+        startPty: (_) => startShell(),
         textStyle: const TerminalStyle(fontFamily: monoFont, fontSize: 13),
       ),
     ));
@@ -108,5 +109,32 @@ void main() {
         matchesGoldenFile('goldens/terminal_beta.png'),
       );
     }
+  });
+
+  testWidgets('a shell that cannot open shared storage starts in the app folder and says so',
+      (tester) async {
+    String? startedIn;
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(useMaterial3: true),
+      home: TerminalBetaScreen(
+        resolveStart: () async => const TerminalStart(
+          '/data/user/0/com.vecobytex.dartia/app_flutter',
+          note: 'shared storage (/storage/emulated/0) is not open to this app yet',
+          needsAllFilesAccess: true,
+        ),
+        startPty: (directory) {
+          startedIn = directory;
+          throw StateError('no shell in this test');
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(startedIn, '/data/user/0/com.vecobytex.dartia/app_flutter');
+    // The person is told where the shell is and offered the one tap that
+    // changes it, and the screen still works when the shell cannot start.
+    expect(find.textContaining('shared storage'), findsWidgets);
+    expect(find.text('Allow access'), findsOneWidget);
+    expect(find.textContaining('The shell did not start'), findsOneWidget);
   });
 }
