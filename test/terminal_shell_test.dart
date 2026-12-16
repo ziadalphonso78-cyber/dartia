@@ -49,8 +49,8 @@ void main() {
   });
 
   group('the shell the app ships answers as sh', () {
-    late Directory scratch;
-    late String shell;
+    Directory? scratch;
+    String shell = '';
 
     setUpAll(() {
       final source = _busyboxPath();
@@ -58,13 +58,16 @@ void main() {
       scratch = Directory.systemTemp.createTempSync('dartia-shell-');
       // The name is the point: the app ships the binary as busybox.so, and a
       // copy under any other name would not prove what runs on the phone.
-      shell = '${scratch.path}/busybox.so';
+      shell = '${scratch!.path}/busybox.so';
       File(source).copySync(shell);
       Process.runSync('chmod', ['755', shell]);
     });
 
     tearDownAll(() {
-      if (scratch.existsSync()) scratch.deleteSync(recursive: true);
+      // A machine without busybox never made a folder, and that is not a
+      // failure: it is the same skip the tests take.
+      final dir = scratch;
+      if (dir != null && dir.existsSync()) dir.deleteSync(recursive: true);
     });
 
     test('busybox.so started with the app arguments is the sh applet', () async {
@@ -88,7 +91,7 @@ void main() {
         markTestSkipped('no busybox on this machine');
         return;
       }
-      final wrongName = '${scratch.path}/libbusybox.so';
+      final wrongName = '${scratch!.path}/libbusybox.so';
       File(shell).copySync(wrongName);
       Process.runSync('chmod', ['755', wrongName]);
 
