@@ -100,7 +100,7 @@ jobs:
 
       # The terminal runs a shell the app carries. Android only lets an app
       # execute a file from the folder its native libraries are unpacked into,
-      # so busybox static goes into jniLibs as libbusybox.so. It is fetched
+      # so busybox static goes into jniLibs as busybox.so. It is fetched
       # here, not committed: the repository stays free of binaries. Version and
       # both checksums are pinned, so a changed upstream fails the build
       # loudly instead of quietly shipping a different program.
@@ -118,8 +118,8 @@ jobs:
             tar -xzf "/tmp/busybox-$arch.apk" -C "/tmp/busybox-$arch" bin/busybox.static
             echo "$bin_sha  /tmp/busybox-$arch/bin/busybox.static" | sha256sum -c -
             mkdir -p "android/app/src/main/jniLibs/$abi"
-            cp "/tmp/busybox-$arch/bin/busybox.static" "android/app/src/main/jniLibs/$abi/libbusybox.so"
-            chmod 644 "android/app/src/main/jniLibs/$abi/libbusybox.so"
+            cp "/tmp/busybox-$arch/bin/busybox.static" "android/app/src/main/jniLibs/$abi/busybox.so"
+            chmod 644 "android/app/src/main/jniLibs/$abi/busybox.so"
           }
           fetch aarch64 arm64-v8a \
             f8bb13c6250b78d96be79ec5447fda1ef732513ea6ff6ce1a4a2d0938372e8bc \
@@ -127,8 +127,8 @@ jobs:
           fetch armhf armeabi-v7a \
             94c4597b516b655e0d8eef167e3b8e42199e72dffc5de35ab4d2092d8f6523ae \
             94883b0e182b63d74e235f3a96dc236e3a90e9cee3bc405ae3658a3f41062d1d
-          ls -l android/app/src/main/jniLibs/*/libbusybox.so
-          file android/app/src/main/jniLibs/*/libbusybox.so
+          ls -l android/app/src/main/jniLibs/*/busybox.so
+          file android/app/src/main/jniLibs/*/busybox.so
 
       - name: Build app bundle
         run: flutter build appbundle --release
@@ -199,6 +199,24 @@ jobs:
             echo "apk_assertion=passed"
             echo "apk_bytes=$(stat -c %s "$APK")"
           } >> build/aab-verification.txt
+
+      # A build from a work branch goes out as a pre-release, so a phone can
+      # install it from a plain link without waiting for a release. It is marked
+      # as a pre-release on purpose: it is a build to try, not a version.
+      - name: Publish a test APK (work branch)
+        if: github.ref != 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="test-${GITHUB_RUN_NUMBER}"
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          cp "$APK" "dartia-${TAG}.apk"
+          ls -l "dartia-${TAG}.apk"
+          gh release create "$TAG" "dartia-${TAG}.apk" \
+            --prerelease \
+            --title "Dartia test build ${GITHUB_RUN_NUMBER}" \
+            --notes "A test build from ${GITHUB_REF_NAME} at ${GITHUB_SHA:0:7}. It is a pre-release: it exists so a phone can try it, and it is not a version anyone should keep."
 
       # A build from a work branch publishes nothing: this artifact is how the
       # APK reaches a phone to be tried. Artifacts are only downloadable while
