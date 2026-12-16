@@ -101,8 +101,205 @@ class DartHighlightTheme {
     matchBackground: Color(0x33C9A227),
   );
 
+  static const darcula = DartHighlightTheme(
+    name: 'Darcula Night',
+    background: Color(0xFF2B2B2B),
+    base: Color(0xFFA9B7C6),
+    keyword: Color(0xFFCC7832),
+    builtinType: Color(0xFF6897BB),
+    string: Color(0xFF6A8759),
+    comment: Color(0xFF808080),
+    number: Color(0xFF6897BB),
+    annotation: Color(0xFFBBB529),
+    punctuation: Color(0xFFA9B7C6),
+    function: Color(0xFFFFC66D),
+    matchBackground: Color(0x556A8759),
+  );
+
+  static const oneDark = DartHighlightTheme(
+    name: 'One Dark Pro',
+    background: Color(0xFF282C34),
+    base: Color(0xFFABB2BF),
+    keyword: Color(0xFFC678DD),
+    builtinType: Color(0xFFE5C07B),
+    string: Color(0xFF98C379),
+    comment: Color(0xFF5C6370),
+    number: Color(0xFFD19A66),
+    annotation: Color(0xFF56B6C2),
+    punctuation: Color(0xFFABB2BF),
+    function: Color(0xFF61AFEF),
+    matchBackground: Color(0x554B5262),
+  );
+
+  static const monokai = DartHighlightTheme(
+    name: 'Monokai',
+    background: Color(0xFF272822),
+    base: Color(0xFFF8F8F2),
+    keyword: Color(0xFFF92672),
+    builtinType: Color(0xFF66D9EF),
+    string: Color(0xFFE6DB74),
+    comment: Color(0xFF75715E),
+    number: Color(0xFFAE81FF),
+    annotation: Color(0xFFA6E22E),
+    punctuation: Color(0xFFF8F8F2),
+    function: Color(0xFFA6E22E),
+    matchBackground: Color(0x55A6E22E),
+  );
+
+  static const dracula = DartHighlightTheme(
+    name: 'Dracula',
+    background: Color(0xFF282A36),
+    base: Color(0xFFF8F8F2),
+    keyword: Color(0xFFFF79C6),
+    builtinType: Color(0xFF8BE9FD),
+    string: Color(0xFFF1FA8C),
+    comment: Color(0xFF6272A4),
+    number: Color(0xFFBD93F9),
+    annotation: Color(0xFF50FA7B),
+    punctuation: Color(0xFFF8F8F2),
+    function: Color(0xFF50FA7B),
+    matchBackground: Color(0x55BD93F9),
+  );
+
+  static const nord = DartHighlightTheme(
+    name: 'Nord',
+    background: Color(0xFF2E3440),
+    base: Color(0xFFD8DEE9),
+    keyword: Color(0xFF81A1C1),
+    builtinType: Color(0xFF8FBCBB),
+    string: Color(0xFFA3BE8C),
+    comment: Color(0xFF616E88),
+    number: Color(0xFFB48EAD),
+    annotation: Color(0xFF5E81AC),
+    punctuation: Color(0xFFD8DEE9),
+    function: Color(0xFF88C0D0),
+    matchBackground: Color(0x5581A1C1),
+  );
+
+  static const solarizedDark = DartHighlightTheme(
+    name: 'Solarized Dark',
+    background: Color(0xFF002B36),
+    base: Color(0xFF839496),
+    keyword: Color(0xFF859900),
+    builtinType: Color(0xFF268BD2),
+    string: Color(0xFF2AA198),
+    comment: Color(0xFF586E75),
+    number: Color(0xFFD33682),
+    annotation: Color(0xFFB58900),
+    punctuation: Color(0xFF839496),
+    function: Color(0xFF268BD2),
+    matchBackground: Color(0x55268BD2),
+  );
+
+  static const solarizedLight = DartHighlightTheme(
+    name: 'Solarized Light',
+    background: Color(0xFFFDF6E3),
+    base: Color(0xFF657B83),
+    keyword: Color(0xFF859900),
+    builtinType: Color(0xFF268BD2),
+    string: Color(0xFF2AA198),
+    comment: Color(0xFF93A1A1),
+    number: Color(0xFFD33682),
+    annotation: Color(0xFFB58900),
+    punctuation: Color(0xFF657B83),
+    function: Color(0xFF268BD2),
+    matchBackground: Color(0x33268BD2),
+  );
+
+  static const githubDark = DartHighlightTheme(
+    name: 'GitHub Dark',
+    background: Color(0xFF0D1117),
+    base: Color(0xFFC9D1D9),
+    keyword: Color(0xFFFF7B72),
+    builtinType: Color(0xFF79C0FF),
+    string: Color(0xFFA5D6FF),
+    comment: Color(0xFF8B949E),
+    number: Color(0xFF79C0FF),
+    annotation: Color(0xFFD2A8FF),
+    punctuation: Color(0xFFC9D1D9),
+    function: Color(0xFFD2A8FF),
+    matchBackground: Color(0x553388FF),
+  );
+
+  static const gruvboxDark = DartHighlightTheme(
+    name: 'Gruvbox Dark',
+    background: Color(0xFF282828),
+    base: Color(0xFFEBDDB2),
+    keyword: Color(0xFFFB4934),
+    builtinType: Color(0xFF83A598),
+    string: Color(0xFFB8BB26),
+    comment: Color(0xFF928374),
+    number: Color(0xFFD3869B),
+    annotation: Color(0xFFFABD2F),
+    punctuation: Color(0xFFEBDDB2),
+    function: Color(0xFF8EC07C),
+    matchBackground: Color(0x55B8BB26),
+  );
+
+  static const gruvboxLight = DartHighlightTheme(
+    name: 'Gruvbox Light',
+    background: Color(0xFFFBF1C7),
+    base: Color(0xFF3C3836),
+    keyword: Color(0xFF9D0006),
+    builtinType: Color(0xFF076678),
+    string: Color(0xFF79740E),
+    comment: Color(0xFF928374),
+    number: Color(0xFF8F3F71),
+    annotation: Color(0xFFB57614),
+    punctuation: Color(0xFF3C3836),
+    function: Color(0xFF427B58),
+    matchBackground: Color(0x3379740E),
+  );
+
+  static const tokyoNight = DartHighlightTheme(
+    name: 'Tokyo Night',
+    background: Color(0xFF1A1B26),
+    base: Color(0xFFC0CAF5),
+    keyword: Color(0xFFBB9AF7),
+    builtinType: Color(0xFF7AA2F7),
+    string: Color(0xFF9ECE6A),
+    comment: Color(0xFF565F89),
+    number: Color(0xFFFF9E64),
+    annotation: Color(0xFF7DCFFF),
+    punctuation: Color(0xFFC0CAF5),
+    function: Color(0xFF7DCFFF),
+    matchBackground: Color(0x55BB9AF7),
+  );
+
+  static const catppuccin = DartHighlightTheme(
+    name: 'Catppuccin Mocha',
+    background: Color(0xFF1E1E2E),
+    base: Color(0xFFCDD6F4),
+    keyword: Color(0xFFCBA6F7),
+    builtinType: Color(0xFF89B4FA),
+    string: Color(0xFFA6E3A1),
+    comment: Color(0xFF6C7086),
+    number: Color(0xFFFAB387),
+    annotation: Color(0xFFF5C2E7),
+    punctuation: Color(0xFFCDD6F4),
+    function: Color(0xFF89DCEB),
+    matchBackground: Color(0x55CBA6F7),
+  );
+
   /// Every style the picker offers, in the order it shows them.
-  static const List<DartHighlightTheme> all = [dark, light, midnight, paper];
+  static const List<DartHighlightTheme> all = [
+    dark,
+    light,
+    midnight,
+    paper,
+    darcula,
+    oneDark,
+    monokai,
+    dracula,
+    nord,
+    solarizedDark,
+    solarizedLight,
+    githubDark,
+    gruvboxDark,
+    gruvboxLight,
+    tokyoNight,
+    catppuccin,
+  ];
 
   /// The style named [name], or [dark] when nothing matches.
   static DartHighlightTheme byName(String? name) {
