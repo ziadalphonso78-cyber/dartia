@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:xterm/xterm.dart';
 
 import '../services/editor_settings.dart';
@@ -73,6 +75,9 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
   bool _askedForAccess = false;
   String _line = '';
   String _relayUrl = '';
+  /// The folder the shell is in, as far as the app can tell: it starts where
+  /// the shell started and follows the `cd`s it watches go by.
+  String? _cwd;
   bool _bannerDismissed = false;
 
   @override
@@ -99,7 +104,7 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
   /// that runs on the relay.
   void _onTyped(String data) {
     for (final char in data.split('')) {
-      if (char == '\r') {
+      if (char == '\r' || char == '\n') {
         final line = _line;
         _line = '';
         final command = parseTerminalCommand(line);
@@ -107,6 +112,7 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
           unawaited(_answer(command, line));
           continue;
         }
+        _noteChangeOfFolder(line);
         _pty?.write(utf8.encode(char));
         continue;
       }
@@ -121,8 +127,30 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
     }
   }
 
+  /// Follows the `cd`s the shell is about to run, so a path typed after one
+  /// is read in the folder the person is actually standing in.
+  void _noteChangeOfFolder(String line) {
+    final match = RegExp(r'^\s*cd(?:\s+(.+?))?\s*$').firstMatch(line);
+    if (match == null) return;
+    final target = match.group(1)?.trim();
+    final here = _cwd;
+    if (here == null) return;
+    if (target == null || target == '~' || target == '-') {
+      // A bare cd goes to HOME, which is the folder the shell started in.
+      _cwd = _startInfo?.directory ?? here;
+      return;
+    }
+    final next = target.startsWith('/')
+        ? target
+        : p.normalize(p.join(here, target));
+    if (Directory(next).existsSync()) _cwd = next;
+  }
+
   /// Answers a command the shell does not get to see.
   Future<void> _answer(TerminalCommand command, String line) async {
+    // The characters were echoed as they were typed, so the shell is holding a
+    // line it must not run: Ctrl-U takes it back before anything else happens.
+    _pty?.write(utf8.encode('\u0015'));
     switch (command) {
       case ClearScreen():
         // The shell's clear leaves the old lines above the screen; these two
@@ -131,8 +159,22 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
         _terminal.eraseDisplay();
         _pty?.write(utf8.encode('clear\r'));
       case RelayDartRun(:final path):
+        final directory = _cwd ?? _startInfo?.directory ?? '.';
+        final entry = p.isAbsolute(path) ? path : p.join(directory, path);
+        if (!File(entry).existsSync()) {
+          // Said here, before the relay is asked: a phone has no dart of its
+          // own, so a missing file is the end of it. A folder the app may not
+          // read is a different answer from a file that is not there.
+          if (!canEnterDirectory(directory)) {
+            _note('dart: this app cannot read $directory yet. Turn on "All files '
+                'access" from the banner above, then try again.');
+          } else {
+            _note('dart: no such file: $path (looked in $directory)');
+          }
+          _pty?.write(utf8.encode('\r'));
+          return;
+        }
         _note('dart → relay: $line');
-        final directory = _startInfo?.directory ?? '.';
         final result = await runDartOnRelay(
           directory: directory,
           entryPath: path,
@@ -170,6 +212,7 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
     final start = await (widget.resolveStart ?? terminalStartDirectory)();
     if (!mounted) return;
     setState(() => _startInfo = start);
+    _cwd = start.directory;
     if (start.note != null) {
       // Said before the shell speaks, so it reads as a note about where the
       // shell is rather than as something the shell printed.
