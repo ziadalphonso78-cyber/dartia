@@ -134,9 +134,12 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Every candidate was tried, and the screen said so line by line.
+    // The folder note is the one line the screen adds, and the only thing said
+    // about the shell is one message that lists what was tried.
     expect(startedIn, isNotNull);
-    expect(fallbackTerminal.buffer.getText(), contains('could not start it'));
+    expect(fallbackTerminal.buffer.getText(), contains('shared storage'));
+    expect(find.textContaining('No shell could be started'), findsOneWidget);
+    expect(find.textContaining('Last result'), findsOneWidget);
     // The person is told where the shell is and offered the one tap that
     // changes it, and the screen still works when the shell cannot start.
     expect(find.textContaining('shared storage'), findsWidgets);
