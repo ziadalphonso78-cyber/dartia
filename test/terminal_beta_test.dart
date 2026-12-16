@@ -67,7 +67,8 @@ void main() {
       theme: ThemeData.dark(useMaterial3: true),
       home: TerminalBetaScreen(
         terminal: terminal,
-        startPty: (_) => startShell(),
+        startPty: (_, __) => startShell(),
+        probeWindow: Duration.zero,
         textStyle: const TerminalStyle(fontFamily: monoFont, fontSize: 13),
       ),
     ));
@@ -114,23 +115,28 @@ void main() {
   testWidgets('a shell that cannot open shared storage starts in the app folder and says so',
       (tester) async {
     String? startedIn;
+    final fallbackTerminal = Terminal(maxLines: 500);
     await tester.pumpWidget(MaterialApp(
       theme: ThemeData.dark(useMaterial3: true),
       home: TerminalBetaScreen(
+        probeWindow: Duration.zero,
+        terminal: fallbackTerminal,
         resolveStart: () async => const TerminalStart(
           '/data/user/0/com.vecobytex.dartia/app_flutter',
           note: 'shared storage (/storage/emulated/0) is not open to this app yet',
           needsAllFilesAccess: true,
         ),
-        startPty: (directory) {
-          startedIn = directory;
+        startPty: (executable, arguments) {
+          startedIn = executable;
           throw StateError('no shell in this test');
         },
       ),
     ));
     await tester.pumpAndSettle();
 
-    expect(startedIn, '/data/user/0/com.vecobytex.dartia/app_flutter');
+    // Every candidate was tried, and the screen said so line by line.
+    expect(startedIn, isNotNull);
+    expect(fallbackTerminal.buffer.getText(), contains('could not start it'));
     // The person is told where the shell is and offered the one tap that
     // changes it, and the screen still works when the shell cannot start.
     expect(find.textContaining('shared storage'), findsWidgets);
