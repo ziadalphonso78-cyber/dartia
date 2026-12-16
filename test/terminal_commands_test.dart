@@ -49,13 +49,13 @@ void main() {
     tearDown(() => folder.deleteSync(recursive: true));
 
     test('is the file and the files beside it', () {
-      final files = readProjectFiles(folder.path, 'main.dart');
+      final files = readProjectFiles(folder.path, 'main.dart').files;
       expect(files.keys, containsAll(<String>['main.dart', 'helper.dart']));
       expect(files.keys, isNot(contains('notes.txt')));
     });
 
     test('names the packages it imports, and only the real ones', () {
-      final files = readProjectFiles(folder.path, 'main.dart');
+      final files = readProjectFiles(folder.path, 'main.dart').files;
       expect(packagesImportedBy(files), <String>{'path'});
     });
 
@@ -101,7 +101,7 @@ void main() {
     tearDown(() => folder.deleteSync(recursive: true));
 
     test('the project carries the contents of all three, entry main.dart', () {
-      final files = readProjectFiles(folder.path, 'main.dart');
+      final files = readProjectFiles(folder.path, 'main.dart').files;
       expect(files.keys.toSet(), <String>{'main.dart', 'math.dart', 'module.dart'});
       expect(files['main.dart'], contains("import 'math.dart';"));
       expect(files['main.dart'], contains("import 'module.dart';"));
@@ -168,6 +168,124 @@ void main() {
       expect(result.exitCode, 254);
       expect(result.text, contains('no such file: missing.dart'));
       expect(asked, isFalse);
+    });
+  });
+
+  group('a folder full of things that are not this project', () {
+    late Directory folder;
+
+    setUp(() {
+      folder = Directory.systemTemp.createTempSync('dartia-mixed-');
+      File(p.join(folder.path, 'main.dart')).writeAsStringSync(
+        "import 'math.dart';\nimport 'module.dart';\n"
+        'void main() { print(add(2, 3)); print(name); }\n',
+      );
+      File(p.join(folder.path, 'math.dart')).writeAsStringSync(
+        'int add(int a, int b) => a + b;\n',
+      );
+      File(p.join(folder.path, 'module.dart')).writeAsStringSync(
+        "const name = 'module';\n",
+      );
+      File(p.join(folder.path, 'notes.txt')).writeAsStringSync('shopping list\n');
+      File(p.join(folder.path, 'photo.png')).writeAsBytesSync(<int>[0x89, 0x50, 0x4e, 0x47]);
+      File(p.join(folder.path, 'scratch.dart')).writeAsStringSync('void main() {}\n');
+      File(p.join(folder.path, 'old_project.dart')).writeAsStringSync(
+        "import 'dart:math';\nvoid main() { print(Random().nextInt(2)); }\n",
+      );
+      Directory(p.join(folder.path, 'sub')).createSync();
+      File(p.join(folder.path, 'sub', 'other.dart')).writeAsStringSync('int x = 1;\n');
+    });
+
+    tearDown(() => folder.deleteSync(recursive: true));
+
+    test('only the entry file and what it imports are read', () {
+      final read = readProjectFiles(folder.path, 'main.dart');
+      expect(read.problem, isNull);
+      expect(read.files.keys.toSet(),
+          <String>{'main.dart', 'math.dart', 'module.dart'});
+    });
+
+    test('an import of an import is part of the project', () {
+      File(p.join(folder.path, 'math.dart')).writeAsStringSync(
+        "import 'extra.dart';\nint add(int a, int b) => a + b + bonus;\n",
+      );
+      File(p.join(folder.path, 'extra.dart')).writeAsStringSync('const bonus = 0;\n');
+      final read = readProjectFiles(folder.path, 'main.dart');
+      expect(read.problem, isNull);
+      expect(read.files.keys.toSet(),
+          <String>{'main.dart', 'math.dart', 'module.dart', 'extra.dart'});
+    });
+
+    test('the relay is sent those three files and nothing else', () async {
+      Map<String, Object?>? sent;
+      final runner = RelayRunner(
+        baseUrl: 'https://relay.example',
+        sender: (method, url, body) async {
+          if (url.path.endsWith('/run')) {
+            sent = jsonDecode(body) as Map<String, Object?>;
+            return const RelayHttpResponse(
+              statusCode: 202,
+              body: '{"status":"running","jobId":"job-1","cached":false}',
+            );
+          }
+          return const RelayHttpResponse(
+            statusCode: 200,
+            body: '{"status":"done","result":{"output":"5\\nmodule\\n",'
+                '"error":"","exitCode":0,"truncated":false,"runner":"relay"}}',
+          );
+        },
+      );
+      final result = await runDartOnRelay(
+        directory: folder.path,
+        entryPath: 'main.dart',
+        relayUrl: 'https://relay.example',
+        runner: runner,
+      );
+      expect(result.exitCode, 0);
+      expect(sent!['entry'], 'main.dart');
+      final files = (sent!['files']! as List).cast<Map<String, Object?>>();
+      expect(files.map((file) => file['path']).toSet(),
+          <String>{'main.dart', 'math.dart', 'module.dart'});
+      expect(files.firstWhere((f) => f['path'] == 'main.dart')['content'],
+          contains("import 'math.dart';"));
+    });
+
+    test('an import that is not there is named before the relay is asked', () async {
+      File(p.join(folder.path, 'main.dart')).writeAsStringSync(
+        "import 'math.dart';\nimport 'gone.dart';\nvoid main() {}\n",
+      );
+      var asked = false;
+      final runner = RelayRunner(
+        baseUrl: 'https://relay.example',
+        sender: (method, url, body) async {
+          asked = true;
+          return const RelayHttpResponse(statusCode: 500, body: '{}');
+        },
+      );
+      final result = await runDartOnRelay(
+        directory: folder.path,
+        entryPath: 'main.dart',
+        relayUrl: 'https://relay.example',
+        runner: runner,
+      );
+      expect(result.exitCode, 254);
+      expect(result.text, contains('no such file: gone.dart'));
+      expect(asked, isFalse);
+    });
+
+    test('a file the app may not read is said plainly', () async {
+      final locked = File(p.join(folder.path, 'math.dart'));
+      Process.runSync('chmod', <String>['000', locked.path]);
+      final read = readProjectFiles(folder.path, 'main.dart');
+      Process.runSync('chmod', <String>['644', locked.path]);
+      expect(read.problem, contains('cannot read math.dart'));
+    });
+
+    test('a file too big for the relay is named, not sent', () {
+      File(p.join(folder.path, 'module.dart'))
+          .writeAsStringSync('// ${'x' * 2048}\nconst name = "module";\n');
+      final read = readProjectFiles(folder.path, 'main.dart', maxBytes: 1024);
+      expect(read.problem, contains('bigger than'));
     });
   });
 }
