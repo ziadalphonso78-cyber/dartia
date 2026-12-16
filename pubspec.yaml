@@ -1,7 +1,7 @@
 name: dart_code_editor
 description: Dartia — a mobile code editor for the Dart language, built with Flutter.
 publish_to: 'none'
-version: 0.9.4+14
+version: 0.9.5+15
 
 environment:
   sdk: ^3.13.0
