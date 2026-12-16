@@ -109,6 +109,33 @@ Future<TerminalStart> terminalStartDirectory({
   return TerminalStart(Directory.current.path, note: note, needsAllFilesAccess: true);
 }
 
+/// The folders a phone keeps a person's files in.
+const List<String> sharedFolders = <String>[
+  'Documents',
+  'Download',
+  'Pictures',
+  'DCIM',
+  'Movies',
+  'Music',
+];
+
+/// The usual folders under shared storage that this app cannot list.
+///
+/// "All files access" opens the whole of shared storage in one tap, so the
+/// answer is asked directly instead of leaving a person to find out from a
+/// failed `ls`: anything listed here is a path the shell will refuse, and the
+/// screen says so before the first command is typed.
+List<String> unreadableSharedFolders({bool Function(String path)? canEnter}) {
+  final probe = canEnter ?? canEnterDirectory;
+  final missing = <String>[];
+  for (final name in sharedFolders) {
+    final path = '$sharedStoragePath/$name';
+    if (!Directory(path).existsSync()) continue;
+    if (!probe(path)) missing.add(path);
+  }
+  return missing;
+}
+
 /// Whether this app may list [path] at all.
 bool canEnterDirectory(String path) {
   try {
