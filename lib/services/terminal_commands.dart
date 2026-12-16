@@ -59,39 +59,89 @@ Set<String> packagesImportedBy(Map<String, String> files) {
   return found;
 }
 
-/// The files of the project [entryPath] belongs to.
+/// The files of the project a command names, or why there are none.
+typedef ProjectRead = ({Map<String, String> files, String? problem});
+
+/// The project [entryPath] belongs to: the file itself, and the files it
+/// pulls in, and nothing else in the folder.
 ///
-/// A phone project is a folder of `.dart` files, so the project is the entry
-/// file and the files next to it. The list is capped: the relay refuses a
-/// project past its limits, and a folder that happens to hold a thousand files
-/// is not what a person means when they type `dart main.dart`.
-Map<String, String> readProjectFiles(
+/// A folder like Documents holds photos, notes and other projects too. The
+/// relay only needs what the entry file reaches through its own directives, so
+/// the list follows the imports instead of the folder listing: the same files
+/// a `dart run` would read, and no others.
+ProjectRead readProjectFiles(
   String directory,
   String entryPath, {
   int maxFiles = 40,
   int maxBytes = 200 * 1024,
 }) {
-  final entry = File(p.isAbsolute(entryPath) ? entryPath : p.join(directory, entryPath));
+  final entry = p.normalize(
+      p.isAbsolute(entryPath) ? entryPath : p.join(directory, entryPath));
+  final root = p.dirname(entry);
+  if (!Directory(root).existsSync()) {
+    return (files: <String, String>{}, problem: 'dart: no such folder: $root');
+  }
   final files = <String, String>{};
-  final root = entry.parent;
-  if (!root.existsSync()) return files;
-  final candidates = <File>[
-    entry,
-    ...root
-        .listSync(followLinks: false)
-        .whereType<File>()
-        .where((file) => file.path.endsWith('.dart') && file.path != entry.path),
-  ];
-  for (final file in candidates) {
-    if (files.length >= maxFiles) break;
+  final pending = <String>[entry];
+  final seen = <String>{};
+  while (pending.isNotEmpty) {
+    final path = pending.removeAt(0);
+    if (!seen.add(path)) continue;
+    final name = p.relative(path, from: root);
+    if (!p.isWithin(root, path) || name.contains(p.separator)) {
+      return (
+        files: <String, String>{},
+        problem: 'dart: $name is outside the folder of $entryPath; '
+            'only files beside it are sent',
+      );
+    }
+    final file = File(path);
+    if (!file.existsSync()) {
+      return (files: <String, String>{}, problem: 'dart: no such file: $name');
+    }
+    if (files.length >= maxFiles) {
+      return (
+        files: <String, String>{},
+        problem: 'dart: this project is more than $maxFiles files',
+      );
+    }
+    final String text;
     try {
-      if (file.lengthSync() > maxBytes) continue;
-      files[p.basename(file.path)] = file.readAsStringSync();
+      if (file.lengthSync() > maxBytes) {
+        return (
+          files: <String, String>{},
+          problem: 'dart: $name is bigger than ${maxBytes ~/ 1024} KB',
+        );
+      }
+      text = file.readAsStringSync();
     } on Object {
-      continue;
+      return (
+        files: <String, String>{},
+        problem: 'dart: cannot read $name. Turn on "All files access" for this '
+            'app, then try again.',
+      );
+    }
+    files[name] = text;
+    for (final import in localImportsOf(text)) {
+      pending.add(p.normalize(p.join(root, import)));
     }
   }
-  return files;
+  return (files: files, problem: null);
+}
+
+/// The files a Dart source names by a path of its own: `import`, `export` and
+/// `part`. A `package:` or `dart:` name is not a file in the folder, so it is
+/// left for the generated pubspec to name.
+Iterable<String> localImportsOf(String source) sync* {
+  final directive = RegExp(
+    r'''^[ \t]*(?:import|export|part)[ \t]+['"]([^'"]+)['"]''',
+    multiLine: true,
+  );
+  for (final match in directive.allMatches(source)) {
+    final uri = match.group(1)!;
+    if (uri.startsWith('dart:') || uri.startsWith('package:')) continue;
+    yield uri;
+  }
 }
 
 /// What a command run on the relay should print.
@@ -113,9 +163,13 @@ Future<TerminalRun> runDartOnRelay({
   required String relayUrl,
   RelayRunner? runner,
 }) async {
-  final files = readProjectFiles(directory, entryPath);
+  final read = readProjectFiles(directory, entryPath);
   final name = p.basename(entryPath);
-  if (files.isEmpty || !files.containsKey(name)) {
+  if (read.problem != null) {
+    return TerminalRun(text: read.problem!, exitCode: 254);
+  }
+  final files = read.files;
+  if (!files.containsKey(name)) {
     return TerminalRun(
       text: 'dart: no such file: $entryPath',
       exitCode: 254,
