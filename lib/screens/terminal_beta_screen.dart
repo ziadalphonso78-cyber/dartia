@@ -27,7 +27,7 @@ class TerminalBetaScreen extends StatefulWidget {
     this.settingsStore,
     this.terminal,
     this.textStyle,
-    this.title = 'Terminal (Beta)',
+    this.title = 'Terminal',
     this.probeWindow = const Duration(milliseconds: 1500),
   });
 
@@ -153,10 +153,15 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
     _pty?.write(utf8.encode('\u0015'));
     switch (command) {
       case ClearScreen():
-        // The shell's clear leaves the old lines above the screen; these two
-        // calls take them away for good.
+        // The shell's own clear only scrolls the old lines out of sight and
+        // leaves the caret on the last row, so the next output lands under a
+        // screen that is still there. Take the lines away for good and put the
+        // caret back on the first row, then let the shell redraw its prompt
+        // there.
         _terminal.buffer.clearScrollback();
         _terminal.eraseDisplay();
+        _terminal.buffer.setCursorX(0);
+        _terminal.buffer.setCursorY(0);
         _pty?.write(utf8.encode('clear\r'));
       case RelayDartRun(:final path):
         final directory = _cwd ?? _startInfo?.directory ?? '.';
@@ -213,6 +218,13 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
     if (!mounted) return;
     setState(() => _startInfo = start);
     _cwd = start.directory;
+    final unreadable = unreadableSharedFolders();
+    if (unreadable.isNotEmpty) {
+      // Said once, up front: a folder the app may not list is a shell command
+      // that fails for a reason the person cannot see from the error.
+      _note('not open to this app: ${unreadable.join(', ')} — '
+          'turn on "All files access" from the banner to reach them');
+    }
     if (start.note != null) {
       // Said before the shell speaks, so it reads as a note about where the
       // shell is rather than as something the shell printed.
