@@ -9,6 +9,7 @@ import 'package:dart_code_editor/services/file_service.dart';
 import 'package:dart_code_editor/services/saf_service.dart';
 import 'package:dart_code_editor/services/session_store.dart';
 import 'package:dart_code_editor/services/dart_code_controller.dart';
+import 'package:dart_code_editor/services/dart_snippets.dart';
 import 'package:dart_code_editor/widgets/code_editor_field.dart';
 import 'package:dart_code_editor/widgets/editor_toolbar.dart';
 import 'package:dart_code_editor/widgets/file_tab_bar.dart';
@@ -1164,13 +1165,14 @@ void main() {
 
     await tapMenu(tester, 'Snippets…');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('for').last);
+    final snippet = dartSnippets.first;
+    await tester.tap(find.text(snippet.label).last);
     await tester.pumpAndSettle();
 
     final field = tester.widget<TextField>(find.byType(TextField).first);
     expect(
       field.controller!.text,
-      contains('for (var i = 0; i < count; i++) {'),
+      contains(expandSnippet(snippet.body).text.split('\n').first),
     );
     expect(
       field.controller!.selection.isCollapsed,
