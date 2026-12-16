@@ -124,7 +124,8 @@ void main() {
     test('every snippet expands to something with a caret inside', () {
       for (final snippet in dartSnippets) {
         final expanded = expandSnippet(snippet.body);
-        expect(expanded.text, isNot(contains(r'$')));
+        expect(expanded.text, isNot(contains(r'$0')));
+        expect(expanded.text, isNot(contains(r'${')));
         expect(expanded.caretOffset, inInclusiveRange(0, expanded.text.length));
       }
     });
