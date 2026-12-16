@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dart_code_editor/screens/terminal_beta_screen.dart';
+import 'package:dart_code_editor/services/terminal_shell.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,7 +67,8 @@ void main() {
       theme: ThemeData.dark(useMaterial3: true),
       home: TerminalBetaScreen(
         terminal: terminal,
-        startPty: startShell,
+        startPty: (_, __) => startShell(),
+        probeWindow: Duration.zero,
         textStyle: const TerminalStyle(fontFamily: monoFont, fontSize: 13),
       ),
     ));
@@ -108,5 +110,40 @@ void main() {
         matchesGoldenFile('goldens/terminal_beta.png'),
       );
     }
+  });
+
+  testWidgets('a shell that cannot open shared storage starts in the app folder and says so',
+      (tester) async {
+    String? startedIn;
+    final fallbackTerminal = Terminal(maxLines: 500);
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(useMaterial3: true),
+      home: TerminalBetaScreen(
+        probeWindow: Duration.zero,
+        terminal: fallbackTerminal,
+        resolveStart: () async => const TerminalStart(
+          '/data/user/0/com.vecobytex.dartia/app_flutter',
+          note: 'shared storage (/storage/emulated/0) is not open to this app yet',
+          needsAllFilesAccess: true,
+        ),
+        startPty: (executable, arguments) {
+          startedIn = executable;
+          throw StateError('no shell in this test');
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // The folder note is the one line the screen adds, and the only thing said
+    // about the shell is one message that lists what was tried.
+    expect(startedIn, isNotNull);
+    expect(fallbackTerminal.buffer.getText(), contains('shared storage'));
+    expect(find.textContaining('No shell could be started'), findsOneWidget);
+    expect(find.textContaining('Last result'), findsOneWidget);
+    // The person is told where the shell is and offered the one tap that
+    // changes it, and the screen still works when the shell cannot start.
+    expect(find.textContaining('shared storage'), findsWidgets);
+    expect(find.text('Allow access'), findsOneWidget);
+    expect(find.textContaining('The shell did not start'), findsOneWidget);
   });
 }

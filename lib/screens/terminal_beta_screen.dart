@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_pty/flutter_pty.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart';
 
+import '../services/editor_settings.dart';
+import '../services/storage_access.dart';
+import '../services/terminal_commands.dart';
 import '../services/terminal_shell.dart';
 
 /// A shell running on this device, in a real terminal.
@@ -17,9 +20,13 @@ class TerminalBetaScreen extends StatefulWidget {
   const TerminalBetaScreen({
     super.key,
     this.startPty,
+    this.resolveStart,
+    this.storageAccess,
+    this.settingsStore,
     this.terminal,
     this.textStyle,
     this.title = 'Terminal (Beta)',
+    this.probeWindow = const Duration(milliseconds: 1500),
   });
 
   /// The terminal to draw. The screen makes its own; a test hands in one so it
@@ -30,11 +37,26 @@ class TerminalBetaScreen extends StatefulWidget {
   /// monospace; a run that carries its own font names it here.
   final TerminalStyle? textStyle;
 
-  /// How the shell is started. The screen starts busybox itself; a test hands
-  /// in its own so the same widgets can be driven without a phone.
-  final Pty Function()? startPty;
+  /// How a shell is started, given the executable and its arguments. The
+  /// screen starts busybox itself; a test hands in its own so the same widgets
+  /// can be driven without a phone.
+  final Pty Function(String executable, List<String> arguments)? startPty;
+
+  /// Where the shell should start. The screen works it out from the device; a
+  /// test hands in its own so both answers can be driven.
+  final Future<TerminalStart> Function()? resolveStart;
+
+  /// Reaching the storage permission, which the screen offers to turn on.
+  final StorageAccess? storageAccess;
+
+  /// Where the settings live, so `dart` knows which relay to ask.
+  final SettingsStore? settingsStore;
 
   final String title;
+
+  /// How long a shell is watched before it is called running. A test that has
+  /// its own clock passes zero and takes the shell as it is.
+  final Duration probeWindow;
 
   @override
   State<TerminalBetaScreen> createState() => _TerminalBetaScreenState();
@@ -47,58 +69,210 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
   Pty? _pty;
   bool _ctrl = false;
   String? _failure;
+  TerminalStart? _startInfo;
+  bool _askedForAccess = false;
+  String _line = '';
+  String _relayUrl = '';
+  bool _bannerDismissed = false;
 
   @override
   void initState() {
     super.initState();
-    _terminal.onOutput = (data) => _pty?.write(utf8.encode(data));
+    _terminal.onOutput = _onTyped;
     _terminal.onResize = (width, height, pixelWidth, pixelHeight) =>
         _pty?.resize(width, height);
+    unawaited(_loadRelay());
     _start();
   }
 
-  void _start() {
+  Future<void> _loadRelay() async {
     try {
-      final pty = widget.startPty?.call() ?? _startShell();
-      _pty = pty;
-      pty.output.listen(
-        (data) => _terminal.write(utf8.decode(data, allowMalformed: true)),
-        onDone: () => _terminal.write('\r\n[the shell has ended]\r\n'),
-      );
-    } on Object catch (error) {
-      // A phone that refuses the shell must not take the editor down with it:
-      // the screen says what happened, and the old terminal is untouched.
-      if (!mounted) {
-        _failure = '$error';
-        return;
-      }
-      setState(() => _failure = '$error');
-    }
-  }
-
-  Pty _startShell() {
-    final executable = terminalShell();
-    try {
-      return _ptyFor(executable);
+      final settings = await (widget.settingsStore ?? SettingsStore()).load();
+      if (mounted) _relayUrl = settings.relayUrl;
     } on Object {
-      // A build that came without the shell still gets one: Android's own,
-      // which is there on every phone.
-      if (!Platform.isAndroid || executable == '/system/bin/sh') rethrow;
-      return _ptyFor('/system/bin/sh');
+      // No settings is the same as no relay: `dart` says so when it is used.
     }
   }
 
-  Pty _ptyFor(String executable) => Pty.start(
-    executable,
-    arguments: terminalShellArguments(executable),
+  /// Watches what is typed before the shell gets it, so the app can answer the
+  /// two commands the phone cannot: `clear` that really clears, and `dart`
+  /// that runs on the relay.
+  void _onTyped(String data) {
+    for (final char in data.split('')) {
+      if (char == '\r') {
+        final line = _line;
+        _line = '';
+        final command = parseTerminalCommand(line);
+        if (command != null) {
+          unawaited(_answer(command, line));
+          continue;
+        }
+        _pty?.write(utf8.encode(char));
+        continue;
+      }
+      if (char == '\u0003') {
+        _line = '';
+      } else if (char == '\u007f' || char == '\b') {
+        if (_line.isNotEmpty) _line = _line.substring(0, _line.length - 1);
+      } else if (char.codeUnitAt(0) >= 0x20) {
+        _line += char;
+      }
+      _pty?.write(utf8.encode(char));
+    }
+  }
+
+  /// Answers a command the shell does not get to see.
+  Future<void> _answer(TerminalCommand command, String line) async {
+    switch (command) {
+      case ClearScreen():
+        // The shell's clear leaves the old lines above the screen; these two
+        // calls take them away for good.
+        _terminal.buffer.clearScrollback();
+        _terminal.eraseDisplay();
+        _pty?.write(utf8.encode('clear\r'));
+      case RelayDartRun(:final path):
+        _note('dart → relay: $line');
+        final directory = _startInfo?.directory ?? '.';
+        final result = await runDartOnRelay(
+          directory: directory,
+          entryPath: path,
+          relayUrl: _relayUrl,
+        );
+        final text = result.text
+            .replaceAll('\r\n', '\n')
+            .replaceAll('\n', '\r\n');
+        _terminal.write(text.endsWith('\r\n') ? text : '$text\r\n');
+        _note('exit ${result.exitCode}');
+        // The shell never saw the line, so it owes the screen a prompt.
+        _pty?.write(utf8.encode('\r'));
+    }
+  }
+
+  /// Writes a line the screen owns, so it reads as the app talking and not as
+  /// something the shell printed.
+  void _note(String line) => _terminal.write('[$line]\r\n');
+
+  /// The shells this screen tries, in order. The first one that stays running
+  /// is the one the person gets: the shell the app carries, and the phone's own
+  /// as the one thing that is always there.
+  List<_ShellCandidate> _candidates() {
+    final bundled = terminalShell();
+    final candidates = <_ShellCandidate>[
+      _ShellCandidate(bundled, terminalShellArguments(bundled)),
+    ];
+    if (bundled != '/system/bin/sh') {
+      candidates.add(const _ShellCandidate('/system/bin/sh', <String>[]));
+    }
+    return candidates;
+  }
+
+  Future<void> _start() async {
+    final start = await (widget.resolveStart ?? terminalStartDirectory)();
+    if (!mounted) return;
+    setState(() => _startInfo = start);
+    if (start.note != null) {
+      // Said before the shell speaks, so it reads as a note about where the
+      // shell is rather than as something the shell printed.
+      _note(start.note!);
+    }
+
+    final tried = <String>[];
+    var lastResult = 'nothing was tried';
+    for (final candidate in _candidates()) {
+      tried.add(candidate.line);
+      Pty pty;
+      try {
+        pty = widget.startPty?.call(candidate.executable, candidate.arguments) ??
+            _ptyFor(candidate, start.directory);
+      } on Object catch (error) {
+        lastResult = '$error';
+        continue;
+      }
+      final probe = await _probe(pty, window: widget.probeWindow);
+      if (!probe.alive) {
+        final said = probe.output.trim();
+        lastResult = 'exit code ${probe.code ?? 'unknown'}'
+            '${said.isEmpty ? ', with no output' : ', and it said: $said'}';
+        continue;
+      }
+      _attach(pty, probe);
+      return;
+    }
+
+    if (!mounted) return;
+    // One message, and only when there is nothing to show: what was tried and
+    // what came back, so the next report of it is worth something.
+    setState(() => _failure = 'No shell could be started on this phone.\n\n'
+        'Tried:\n${tried.map((line) => '· $line').join('\n')}\n\n'
+        'Last result: $lastResult');
+  }
+
+  /// Watches a shell long enough to tell a shell that runs from one that dies
+  /// at once, and keeps whatever it said either way.
+  Future<_Probe> _probe(Pty pty, {required Duration window}) async {
+    final said = StringBuffer();
+    var exited = false;
+    int? code;
+    final subscription = pty.output.listen(
+      (data) => said.write(utf8.decode(data, allowMalformed: true)),
+    );
+    unawaited(pty.exitCode.then((value) {
+      exited = true;
+      code = value;
+    }));
+    if (window > Duration.zero) {
+      final deadline = DateTime.now().add(window);
+      while (DateTime.now().isBefore(deadline) && !exited) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
+    if (exited) {
+      // Give the last bytes a moment to arrive before saying it is over.
+      if (window > Duration.zero) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
+      await subscription.cancel();
+      return _Probe(alive: false, code: code, output: said.toString());
+    }
+    return _Probe(alive: true, output: said.toString(), subscription: subscription);
+  }
+
+  /// Hands a running shell to the screen, keeping what it already said.
+  void _attach(Pty pty, _Probe probe) {
+    _pty = pty;
+    final already = probe.output;
+    if (already.isNotEmpty) _terminal.write(already);
+    probe.subscription?.onData(
+      (data) => _terminal.write(utf8.decode(data, allowMalformed: true)),
+    );
+    probe.subscription?.onDone(() => _terminal.write('\r\n[the shell has ended]\r\n'));
+
+  }
+
+  Pty _ptyFor(_ShellCandidate candidate, String directory) => Pty.start(
+    candidate.executable,
+    arguments: candidate.arguments,
+    workingDirectory: directory,
     rows: _terminal.viewHeight,
     columns: _terminal.viewWidth,
     environment: <String, String>{
       'TERM': 'xterm-256color',
-      'HOME': '/',
+      'HOME': directory,
       'PATH': '/system/bin:/system/xbin',
     },
   );
+
+  /// Turns on "All files access", then starts the shell again in the folder it
+  /// was meant for. Nothing happens when the app cannot ask.
+  Future<void> _askForAccess() async {
+    setState(() => _askedForAccess = true);
+    final access = widget.storageAccess ?? StorageAccess();
+    try {
+      await access.openAllFilesSettings();
+    } on Object {
+      return;
+    }
+  }
 
   @override
   void dispose() {
@@ -136,6 +310,7 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
       ),
       body: Column(
         children: [
+          if (_accessBannerVisible) _accessBanner(),
           Expanded(
             child: _failure == null
                 ? TerminalView(
@@ -177,6 +352,28 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
     );
   }
 
+  /// True while the app has not been able to open shared storage and has not
+  /// been told to stop asking.
+  bool get _accessBannerVisible =>
+      (_startInfo?.needsAllFilesAccess ?? false) && !_askedForAccess && !_bannerDismissed;
+
+  /// Says where the shell started and offers the one tap that changes it.
+  Widget _accessBanner() {
+    return MaterialBanner(
+      content: Text(
+        'The shell started in ${_startInfo?.directory ?? 'the app folder'}: '
+        'shared storage is not open to this app yet.',
+      ),
+      actions: [
+        TextButton(onPressed: _askForAccess, child: const Text('Allow access')),
+        TextButton(
+          onPressed: () => setState(() => _bannerDismissed = true),
+          child: const Text('Not now'),
+        ),
+      ],
+    );
+  }
+
   Widget _keyButton(String label, {VoidCallback? onTap, bool active = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -191,4 +388,24 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
       ),
     );
   }
+}
+
+/// One way of starting a shell, and how to say it out loud.
+class _ShellCandidate {
+  const _ShellCandidate(this.executable, this.arguments);
+
+  final String executable;
+  final List<String> arguments;
+
+  String get line => [executable, ...arguments].join(' ');
+}
+
+/// What a shell did in the moment after it was started.
+class _Probe {
+  _Probe({required this.alive, this.code, required this.output, this.subscription});
+
+  final bool alive;
+  final int? code;
+  final String output;
+  final StreamSubscription<List<int>>? subscription;
 }
