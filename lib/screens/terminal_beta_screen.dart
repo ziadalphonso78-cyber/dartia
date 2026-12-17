@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:xterm/xterm.dart';
 
+import '../services/debug_log.dart';
 import '../services/editor_settings.dart';
 import '../services/storage_access.dart';
 import '../services/terminal_commands.dart';
 import '../services/terminal_shell.dart';
+import '../widgets/debugger_panel.dart';
 
 /// A shell running on this device, in a real terminal.
 ///
@@ -78,6 +80,10 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
   /// The folder the shell is in, as far as the app can tell: it starts where
   /// the shell started and follows the `cd`s it watches go by.
   String? _cwd;
+
+  /// Every command the app ran, kept so the debugger can show it apart from
+  /// the terminal's own text.
+  final DebugLog _debug = DebugLog();
   bool _bannerDismissed = false;
 
   @override
@@ -180,11 +186,28 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
           return;
         }
         _note('dart → relay: $line');
+        final clock = Stopwatch()..start();
         final result = await runDartOnRelay(
           directory: directory,
           entryPath: path,
           relayUrl: _relayUrl,
         );
+        clock.stop();
+        _debug.add(DebugStep(
+          command: line.trim(),
+          directory: directory,
+          files: [
+            for (final name in result.files)
+              DebugFile(name, _sizeOf(p.join(directory, name))),
+          ],
+          packages: result.packages,
+          output: result.exitCode == 0 ? result.text : '',
+          error: result.exitCode == 0 ? '' : result.text,
+          exitCode: result.exitCode,
+          note: result.note,
+          elapsed: clock.elapsed,
+          at: DateTime.now(),
+        ));
         final text = result.text
             .replaceAll('\r\n', '\n')
             .replaceAll('\n', '\r\n');
@@ -192,6 +215,15 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
         _note('exit ${result.exitCode}');
         // The shell never saw the line, so it owes the screen a prompt.
         _pty?.write(utf8.encode('\r'));
+    }
+  }
+
+  /// How big a file is, without failing the whole step when it cannot be read.
+  int _sizeOf(String path) {
+    try {
+      return File(path).lengthSync();
+    } on Object {
+      return 0;
     }
   }
 
@@ -336,6 +368,40 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
     super.dispose();
   }
 
+  /// The same run the terminal printed, taken apart.
+  void _showDebugger() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.75,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Debugger',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _debug.isEmpty ? null : _debug.clear,
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(child: DebuggerPanel(log: _debug)),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _key(TerminalKey key) => _terminal.keyInput(key);
 
   void _ctrlKey(TerminalKey key) {
@@ -353,6 +419,11 @@ class _TerminalBetaScreenState extends State<TerminalBetaScreen> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          IconButton(
+            tooltip: 'Debugger',
+            icon: const Icon(Icons.bug_report_outlined),
+            onPressed: _showDebugger,
+          ),
           IconButton(
             tooltip: 'Close the shell',
             icon: const Icon(Icons.close),
