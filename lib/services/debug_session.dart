@@ -28,7 +28,10 @@ class DebugSessionClient {
     required HttpClient http,
     required WebSocket rpc,
     required WebSocket output,
-  })  : _http = http,
+  })  :
+        // ignore: prefer_initializing_formals
+        _http = http,
+        // ignore: prefer_initializing_formals
         _rpc = rpc,
         // ignore: prefer_initializing_formals
         _output = output;
