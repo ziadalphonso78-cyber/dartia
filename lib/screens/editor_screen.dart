@@ -1790,13 +1790,21 @@ class _EditorScreenState extends State<EditorScreen>
 
   /// The scratch panel. It keeps nothing, so it is a route rather than a tab:
   /// leaving it throws the buffer away, which is what it promises.
-  Future<void> _openTerminal() async {
+  Future<void> _openTerminal({EditorFile? file}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (context) => TerminalScreen(runner: _dartRunner),
+        builder: (context) => TerminalScreen(
+          runner: _dartRunner,
+          initialCode: file?.controller.text,
+          initialName: file?.name,
+        ),
       ),
     );
   }
+
+  /// The debugger on the tab that is open: its code, its errors, its input and
+  /// its output, rather than a fresh buffer that knows nothing about the tab.
+  Future<void> _openDebuggerForActiveTab() => _openTerminal(file: _active);
 
   /// Tidies the buffer in place: indentation from the braces, no trailing
   /// spaces, no runs of blank lines. The caret stays on the same line.
@@ -2100,6 +2108,8 @@ class _EditorScreenState extends State<EditorScreen>
         _formatActiveFile();
       case 'snippets':
         unawaited(_showSnippets());
+      case 'debugger':
+        unawaited(_openDebuggerForActiveTab());
       case 'problems':
         unawaited(_showProblems());
       case 'open-folder':
@@ -2335,6 +2345,11 @@ class _EditorScreenState extends State<EditorScreen>
                 _menuItem('share', Icons.ios_share, 'Share'),
                 _menuItem('format', Icons.format_align_left, 'Format'),
                 _menuItem('snippets', Icons.notes, 'Snippets…'),
+                _menuItem(
+                  'debugger',
+                  Icons.bug_report_outlined,
+                  'Debugger for this tab',
+                ),
                 _menuItem('problems', Icons.rule, 'Problems…'),
                 _menuItem(
                   'files-access',
