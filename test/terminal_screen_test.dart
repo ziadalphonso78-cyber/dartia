@@ -134,4 +134,18 @@ void main() {
     final field = tester.widget<TextField>(find.byType(TextField).first);
     expect(field.controller!.text, contains('void main()'));
   });
+
+  testWidgets('the debugger opens on the tab it was asked for', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalScreen(
+          initialCode: 'void main() {\n  print(1);\n}\n',
+          initialName: 'main.dart',
+          runner: cannedRunner(statusCode: 200, body: '{"output":"1\\n","error":"","status":"success","exit_code":0}'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Debugger · main.dart'), findsOneWidget);
+  });
 }
