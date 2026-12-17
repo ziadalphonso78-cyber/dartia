@@ -281,6 +281,66 @@ class DartHighlightTheme {
     matchBackground: Color(0x55CBA6F7),
   );
 
+  static const oneLight = DartHighlightTheme(
+    name: 'One Light',
+    background: Color(0xFFFAFAFA),
+    base: Color(0xFF383A42),
+    keyword: Color(0xFFA626A4),
+    builtinType: Color(0xFFC18401),
+    string: Color(0xFF50A14F),
+    comment: Color(0xFFA0A1A7),
+    number: Color(0xFF986801),
+    annotation: Color(0xFF4078F2),
+    punctuation: Color(0xFF383A42),
+    function: Color(0xFF4078F2),
+    matchBackground: Color(0x334078F2),
+  );
+
+  static const nightOwl = DartHighlightTheme(
+    name: 'Night Owl',
+    background: Color(0xFF011627),
+    base: Color(0xFFD6DEEB),
+    keyword: Color(0xFFC792EA),
+    builtinType: Color(0xFF7FDBCA),
+    string: Color(0xFFECC48D),
+    comment: Color(0xFF637777),
+    number: Color(0xFFF78C6C),
+    annotation: Color(0xFF82AAFF),
+    punctuation: Color(0xFFD6DEEB),
+    function: Color(0xFF82AAFF),
+    matchBackground: Color(0x5582AAFF),
+  );
+
+  static const palenight = DartHighlightTheme(
+    name: 'Palenight',
+    background: Color(0xFF292D3E),
+    base: Color(0xFFA6ACCD),
+    keyword: Color(0xFFC792EA),
+    builtinType: Color(0xFFFFD580),
+    string: Color(0xFFC3E88D),
+    comment: Color(0xFF676E95),
+    number: Color(0xFFF78C6C),
+    annotation: Color(0xFF82AAFF),
+    punctuation: Color(0xFFA6ACCD),
+    function: Color(0xFF82AAFF),
+    matchBackground: Color(0x55C792EA),
+  );
+
+  static const synthwave = DartHighlightTheme(
+    name: 'Synthwave',
+    background: Color(0xFF262335),
+    base: Color(0xFFF0EFF1),
+    keyword: Color(0xFFF92AAD),
+    builtinType: Color(0xFF36F9F6),
+    string: Color(0xFFFEDE5D),
+    comment: Color(0xFF848BBD),
+    number: Color(0xFFF97E72),
+    annotation: Color(0xFF72F1B8),
+    punctuation: Color(0xFFF0EFF1),
+    function: Color(0xFF36F9F6),
+    matchBackground: Color(0x55F92AAD),
+  );
+
   /// Every style the picker offers, in the order it shows them.
   static const List<DartHighlightTheme> all = [
     dark,
@@ -299,6 +359,10 @@ class DartHighlightTheme {
     gruvboxLight,
     tokyoNight,
     catppuccin,
+    oneLight,
+    nightOwl,
+    palenight,
+    synthwave,
   ];
 
   /// The style named [name], or [dark] when nothing matches.
