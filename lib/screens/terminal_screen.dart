@@ -15,10 +15,15 @@ import '../widgets/symbol_bar.dart';
 /// what an earlier run did. The panel says that, because a terminal that looks
 /// like it remembers would be a lie.
 class TerminalScreen extends StatefulWidget {
-  const TerminalScreen({super.key, this.runner});
+  const TerminalScreen({super.key, this.runner, this.initialCode, this.initialName});
 
   /// Overridable so tests can run the terminal without reaching the network.
   final DartRunner? runner;
+
+  /// The tab this debugger was opened on: its text, and the name it has there.
+  /// Opening the debugger from a tab is opening the tab, not a fresh buffer.
+  final String? initialCode;
+  final String? initialName;
 
   @override
   State<TerminalScreen> createState() => _TerminalScreenState();
@@ -31,7 +36,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
 ''';
 
   late final DartRunner _runner = widget.runner ?? DartRunner();
-  late final DartCodeController _code = DartCodeController(text: _starter);
+  late final DartCodeController _code =
+      DartCodeController(text: widget.initialCode ?? _starter);
   final UndoHistoryController _undoHistory = UndoHistoryController();
   final FocusNode _focus = FocusNode();
   final TextEditingController _stdin = TextEditingController();
@@ -80,7 +86,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Debugger'),
+        title: Text(
+          widget.initialName == null
+              ? 'Debugger'
+              : 'Debugger · ${widget.initialName}',
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.play_arrow),
