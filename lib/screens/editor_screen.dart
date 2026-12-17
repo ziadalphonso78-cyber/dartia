@@ -14,6 +14,10 @@ import '../services/bracket_matcher.dart';
 import '../services/dart_formatter.dart';
 import '../services/dart_snippets.dart';
 import '../services/dart_runner.dart';
+import '../services/debug_session.dart';
+import '../services/relay_project.dart';
+import '../services/terminal_commands.dart';
+import 'debug_session_screen.dart';
 import '../services/dart_syntax_highlighter.dart';
 import '../services/editor_settings.dart';
 import '../services/export_service.dart';
@@ -1806,6 +1810,42 @@ class _EditorScreenState extends State<EditorScreen>
   /// its output, rather than a fresh buffer that knows nothing about the tab.
   Future<void> _openDebuggerForActiveTab() => _openTerminal(file: _active);
 
+  /// A live session on the relay: the program stops where it is told to, and
+  /// the buttons here move it. The files are the tab's own project — the tab
+  /// itself and what it imports — and nothing else.
+  Future<void> _openDebugSession() async {
+    final file = _active;
+    final relay = _settings.relayUrl.trim();
+    if (relay.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Name a runner address first (Runner address…).'),
+        ),
+      );
+      return;
+    }
+    final path = file.path;
+    final files = <String, String>{};
+    if (path != null) {
+      final read = readProjectFiles(p.dirname(path), p.basename(path));
+      if (read.problem == null) files.addAll(read.files);
+    }
+    // The tab as it stands on screen is what gets debugged, not the copy on
+    // disk: an unsaved edit is still the line the program should stop on.
+    files[file.name] = file.controller.text;
+    final entry = file.name;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => DebugSessionScreen(
+          relayUrl: relay,
+          entry: entry,
+          pubspec: pubspecNamingImports(packagesImportedBy(files)),
+          files: files,
+        ),
+      ),
+    );
+  }
+
   /// Tidies the buffer in place: indentation from the braces, no trailing
   /// spaces, no runs of blank lines. The caret stays on the same line.
   void _formatActiveFile() {
@@ -2110,6 +2150,8 @@ class _EditorScreenState extends State<EditorScreen>
         unawaited(_showSnippets());
       case 'debugger':
         unawaited(_openDebuggerForActiveTab());
+      case 'debug-session':
+        unawaited(_openDebugSession());
       case 'problems':
         unawaited(_showProblems());
       case 'open-folder':
@@ -2349,6 +2391,11 @@ class _EditorScreenState extends State<EditorScreen>
                   'debugger',
                   Icons.bug_report_outlined,
                   'Debugger for this tab',
+                ),
+                _menuItem(
+                  'debug-session',
+                  Icons.play_circle_outline,
+                  'Debug session (relay)…',
                 ),
                 _menuItem('problems', Icons.rule, 'Problems…'),
                 _menuItem(
