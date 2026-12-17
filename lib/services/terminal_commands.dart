@@ -146,10 +146,26 @@ Iterable<String> localImportsOf(String source) sync* {
 
 /// What a command run on the relay should print.
 class TerminalRun {
-  const TerminalRun({required this.text, required this.exitCode});
+  const TerminalRun({
+    required this.text,
+    required this.exitCode,
+    this.files = const <String>[],
+    this.bytes = 0,
+    this.packages = const <String>{},
+    this.note,
+  });
 
   final String text;
   final int exitCode;
+
+  /// What went to the relay, so the debugger can show it without reading the
+  /// folder a second time.
+  final List<String> files;
+  final int bytes;
+  final Set<String> packages;
+
+  /// Said by the app instead of the relay, when there was nothing to send.
+  final String? note;
 }
 
 /// Sends one file's project to the relay and comes back with what to print.
@@ -166,7 +182,11 @@ Future<TerminalRun> runDartOnRelay({
   final read = readProjectFiles(directory, entryPath);
   final name = p.basename(entryPath);
   if (read.problem != null) {
-    return TerminalRun(text: read.problem!, exitCode: 254);
+    return TerminalRun(
+      text: read.problem!,
+      exitCode: 254,
+      note: read.problem,
+    );
   }
   final files = read.files;
   if (!files.containsKey(name)) {
@@ -181,9 +201,10 @@ Future<TerminalRun> runDartOnRelay({
       exitCode: 254,
     );
   }
+  final packages = packagesImportedBy(files);
   final project = RelayProject(
     entry: name,
-    pubspec: pubspecNamingImports(packagesImportedBy(files)),
+    pubspec: pubspecNamingImports(packages),
     files: files,
   );
   final outcome = await (runner ?? RelayRunner(baseUrl: relayUrl.trim())).run(project);
@@ -199,6 +220,9 @@ Future<TerminalRun> runDartOnRelay({
       return TerminalRun(
         text: text.isEmpty ? '(no output)' : text,
         exitCode: result.exitCode ?? 0,
+        files: files.keys.toList()..sort(),
+        bytes: files.values.fold(0, (sum, body) => sum + body.length),
+        packages: packages,
       );
     case RunRateLimited():
       return const TerminalRun(
