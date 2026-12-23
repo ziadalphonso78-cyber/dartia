@@ -52,8 +52,15 @@ class DebugSessionClient {
   String? _entryName;
   bool _closed = false;
 
-  /// What the program prints, as it prints it.
-  Stream<String> get output => _outputController.stream;
+  final List<String> _history = <String>[];
+
+  /// What the program prints, as it prints it — starting from what it has
+  /// already printed. A screen that opens a moment late still sees the first
+  /// line instead of a program that looks silent.
+  Stream<String> get output async* {
+    yield* Stream<String>.fromIterable(List<String>.of(_history));
+    yield* _outputController.stream;
+  }
 
   bool get isClosed => _closed;
 
@@ -81,7 +88,11 @@ class DebugSessionClient {
     final response = await request.close();
     final text = await response.transform(utf8.decoder).join();
     if (response.statusCode != 200) {
-      throw StateError('the relay did not open a session: $text');
+      final reason = response.statusCode == 429
+          ? 'a debug session is already open on the relay; close it or wait '
+              'for its time limit'
+          : 'the relay answered ${response.statusCode}';
+      throw StateError('$reason${text.trim().isEmpty ? '' : ' ($text)'}');
     }
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     final id = decoded['sessionId'] as String;
@@ -114,9 +125,16 @@ class DebugSessionClient {
       completer?.complete(decoded);
     }, onDone: () => _markClosed());
     _output.listen((data) {
-      if (!_outputController.isClosed) {
-        _outputController.add((data as String).replaceAll('\r\n', '\n'));
+      final text = (data as String).replaceAll('\r\n', '\n');
+      if (_outputController.isClosed) return;
+      // The VM service says where it listens on the program's own output. That
+      // is the relay's business, not the person's program, so it is dropped.
+      if (text.contains('VM service is listening') ||
+          text.contains('DevTools debugger and profiler')) {
+        return;
       }
+      _history.add(text);
+      _outputController.add(text);
     }, onDone: _markClosed);
   }
 
